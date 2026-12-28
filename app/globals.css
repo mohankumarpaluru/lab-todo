@@ -1,14 +1,6 @@
 @import 'tailwindcss';
 
-/* Commit Mono symbol/arrow/keycap subset (⌘, ⇧, ↵, ←, →, ×, ✓) served locally under basePath /todo */
-@font-face {
-  font-family: 'Commit Mono Extra';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 200 700;
-  src: url('/todo/fonts/commit-mono-extra-wght.woff2') format('woff2');
-  unicode-range: U+2190-2195, U+2302-23CE, U+2605, U+2713-2717, U+279C;
-}
+/* Monospace superfamily: Monaspace Neon (UI/metadata) + Monaspace Krypton (instrument numerals), self-hosted via next/font/local */
 
 @custom-variant dark (&:where(.dark, .dark *, [data-theme='dark'], [data-theme='dark'] *));
 
@@ -50,7 +42,8 @@
   --color-swatch-slate: var(--swatch-slate);
 
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: var(--font-commit-mono), 'Commit Mono Extra', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --font-mono: var(--font-monaspace-neon), ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Segoe UI Symbol', monospace;
+  --font-mono-display: var(--font-monaspace-krypton), var(--font-monaspace-neon), ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
   --spacing-topbar: 50px;
 

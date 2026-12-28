@@ -42,7 +42,7 @@ export function RollNumber({ value, suffix = '', className }: RollNumberProps) {
   return (
     <span
       aria-label={str}
-      className={cn('inline-flex items-center font-mono tabular-nums leading-none', className)}
+      className={cn('inline-flex items-center font-mono-display tabular-nums leading-none', className)}
     >
       {Array.from(str).map((ch, idx) =>
         ch >= '0' && ch <= '9' ? (

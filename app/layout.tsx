@@ -11,13 +11,22 @@ const geistSans = Geist({
   display: 'swap',
 })
 
-const commitMono = localFont({
-  src: './fonts/commit-mono-latin-wght.woff2',
-  weight: '200 700',
+const monaspaceNeon = localFont({
+  src: './fonts/monaspace-neon-latin-wght.woff2',
+  weight: '200 800',
   style: 'normal',
-  variable: '--font-commit-mono',
+  variable: '--font-monaspace-neon',
   display: 'swap',
-  fallback: ['Commit Mono Extra', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'Segoe UI Symbol', 'monospace'],
+})
+
+const monaspaceKrypton = localFont({
+  src: './fonts/monaspace-krypton-latin-wght.woff2',
+  weight: '200 800',
+  style: 'normal',
+  variable: '--font-monaspace-krypton',
+  display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
 })
 
 export const metadata: Metadata = {
@@ -48,7 +57,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${commitMono.variable} bg-canvas`}
+      className={`${geistSans.variable} ${monaspaceNeon.variable} ${monaspaceKrypton.variable} bg-canvas`}
       suppressHydrationWarning
     >
       <head>
