@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { motion } from 'motion/react'
 import { FileJson, FileText, MoreHorizontal, Pencil, Plus, Timer, Trash2, UserPlus } from 'lucide-react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { formatDuration, formatRelative } from '@/lib/workspace/dates'
@@ -15,6 +16,7 @@ import { Button, IconButton } from './ui/button'
 import { EmptyState } from './ui/bits'
 import { ConfirmDialog } from './ui/dialog'
 import { Menu } from './ui/floating'
+import { RollNumber } from './ui/roll-number'
 import { useWorkspace } from './workspace-provider'
 
 type ExportFormat = 'json' | 'markdown'
@@ -57,8 +59,22 @@ function BoardTile({
   function handlePointerMove(event: ReactPointerEvent<HTMLLIElement>) {
     if (event.pointerType !== 'mouse') return
     const rect = event.currentTarget.getBoundingClientRect()
-    event.currentTarget.style.setProperty('--spot-x', `${event.clientX - rect.left}px`)
-    event.currentTarget.style.setProperty('--spot-y', `${event.clientY - rect.top}px`)
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    const nx = rect.width > 0 ? x / rect.width - 0.5 : 0
+    const ny = rect.height > 0 ? y / rect.height - 0.5 : 0
+    event.currentTarget.style.setProperty('--spot-x', `${x}px`)
+    event.currentTarget.style.setProperty('--spot-y', `${y}px`)
+    // Whisper-subtle ±1.2deg machined micro-tilt (suppressed in E-Ink Mono & reduced motion via CSS).
+    event.currentTarget.style.setProperty('--tilt-x', `${(-ny * 2.4).toFixed(2)}deg`)
+    event.currentTarget.style.setProperty('--tilt-y', `${(nx * 2.4).toFixed(2)}deg`)
+    event.currentTarget.style.setProperty('--lift-y', '-1px')
+  }
+
+  function handlePointerLeave(event: ReactPointerEvent<HTMLLIElement>) {
+    event.currentTarget.style.setProperty('--tilt-x', '0deg')
+    event.currentTarget.style.setProperty('--tilt-y', '0deg')
+    event.currentTarget.style.setProperty('--lift-y', '0px')
   }
 
   const entries = [
@@ -83,7 +99,8 @@ function BoardTile({
     <li
       data-accent={accent}
       onPointerMove={handlePointerMove}
-      className="lab-surface-card group relative flex flex-col justify-between overflow-hidden rounded-[8px] border border-line bg-surface hover:border-muted/50"
+      onPointerLeave={handlePointerLeave}
+      className="lab-surface-card tile-tilt-card group relative flex flex-col justify-between overflow-hidden rounded-[8px] border border-line bg-surface hover:border-muted/50"
     >
       <span
         aria-hidden="true"
@@ -97,7 +114,7 @@ function BoardTile({
         <span className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-dim">
           <span>{code}</span>
           <span className="pr-7 tabular-nums transition-opacity duration-[120ms] md:pr-0 md:group-hover:opacity-0 md:group-focus-within:opacity-0">
-            {percent}%
+            <RollNumber value={percent} suffix="%" />
           </span>
         </span>
 
@@ -143,10 +160,12 @@ function BoardTile({
         />
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-raised" aria-hidden="true">
-        <div
-          className="h-full bg-accent transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)]"
-          style={{ width: `${percent}%` }}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-raised" aria-hidden="true">
+        <motion.div
+          className="h-full w-full origin-left bg-accent"
+          initial={{ scaleX: 0 }}
+          animate={{ scaleX: percent / 100 }}
+          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
         />
       </div>
     </li>

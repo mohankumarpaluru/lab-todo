@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import { useEffect, useState, type ReactNode } from 'react'
-import { MotionConfig } from 'motion/react'
+import { motion, MotionConfig } from 'motion/react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { FocusDock } from './focus/focus-dock'
 import { FocusProvider, useFocus } from './focus/focus-provider'
@@ -276,7 +276,15 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
         data-accent={activeAccent}
         className="workspace-canvas lab-canvas-bg relative min-h-0 flex-1 overflow-hidden outline-none"
       >
-        {children}
+        <motion.div
+          key={`${route.name}${routeBoardId ? `:${routeBoardId}` : ''}`}
+          initial={{ opacity: 0.45, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+          className="flex h-full min-h-0 flex-col"
+        >
+          {children}
+        </motion.div>
       </main>
       <ToastHost />
       <KeycapEchoHud event={keycapEcho} />

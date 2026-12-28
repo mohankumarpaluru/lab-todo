@@ -33,6 +33,7 @@ import { QuickCaptureField } from './quick-capture-field'
 import { Button, IconButton } from './ui/button'
 import { ChecklistBadge, PriorityMark, TagPill } from './ui/bits'
 import { TaskCheckbox } from './ui/checkbox'
+import { RollNumber } from './ui/roll-number'
 import { Segmented } from './ui/segmented'
 import { useWorkspace } from './workspace-provider'
 
@@ -439,7 +440,7 @@ export function TodayView() {
                   ))}
                 </span>
                 <span className="tabular-nums text-muted">
-                  {starredCount}/{MAX_FOCUS_STARS}
+                  <RollNumber value={starredCount} />/{MAX_FOCUS_STARS}
                 </span>
               </span>
 

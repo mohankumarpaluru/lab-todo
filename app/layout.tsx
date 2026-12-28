@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
+import { Geist } from 'next/font/google'
+import localFont from 'next/font/local'
 import { WorkspaceApp } from '@/components/workspace/workspace-app'
 import './globals.css'
 
@@ -10,11 +11,13 @@ const geistSans = Geist({
   display: 'swap',
 })
 
-const geistMono = Geist_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-geist-mono',
+const commitMono = localFont({
+  src: './fonts/commit-mono-latin-wght.woff2',
+  weight: '200 700',
+  style: 'normal',
+  variable: '--font-commit-mono',
   display: 'swap',
+  fallback: ['Commit Mono Extra', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
 })
 
 export const metadata: Metadata = {
@@ -45,7 +48,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} bg-canvas`}
+      className={`${geistSans.variable} ${commitMono.variable} bg-canvas`}
       suppressHydrationWarning
     >
       <head>

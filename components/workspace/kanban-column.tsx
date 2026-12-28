@@ -13,6 +13,7 @@ import { QuickCaptureField } from './quick-capture-field'
 import { IconButton } from './ui/button'
 import { ConfirmDialog } from './ui/dialog'
 import { Menu } from './ui/floating'
+import { RollNumber } from './ui/roll-number'
 import { SortableTaskCard } from './task-card'
 import { useWorkspace } from './workspace-provider'
 
@@ -88,6 +89,8 @@ interface KanbanColumnProps {
   canManageBoard: boolean
   activeId: string | null
   dropSlot: number | null
+  lastDroppedTaskId?: string | null
+  staggerEnabled?: boolean
   selectedCursorTaskId: string | null
   activeSpotlightTag: string | null
   onHoverTag: (tag: string | null) => void
@@ -111,6 +114,8 @@ export function KanbanColumn({
   canManageBoard,
   activeId,
   dropSlot,
+  lastDroppedTaskId = null,
+  staggerEnabled = false,
   selectedCursorTaskId,
   activeSpotlightTag,
   onHoverTag,
@@ -230,7 +235,9 @@ export function KanbanColumn({
               />
               <span className="truncate">{column.title}</span>
             </h2>
-            <span className="hidden shrink-0 font-mono text-meta tabular-nums text-muted md:inline">{tasks.length}</span>
+            <span className="hidden shrink-0 font-mono text-meta tabular-nums text-muted md:inline">
+              <RollNumber value={tasks.length} />
+            </span>
             <span className="ml-auto flex shrink-0 items-center">
               {canEdit ? (
                 <IconButton size="sm" label={`Add task to ${column.title}`} onClick={() => onAddingChange(true)}>
@@ -304,7 +311,7 @@ export function KanbanColumn({
 
         <SortableContext items={tasks.map((task) => task.id)} strategy={verticalListSortingStrategy}>
           <ul className="flex flex-col gap-2">
-            {tasks.map((task) => {
+            {tasks.map((task, idx) => {
               const isDimmed = activeSpotlightTag !== null && !task.tags.includes(activeSpotlightTag)
               return (
                 <Fragment key={task.id}>
@@ -318,6 +325,8 @@ export function KanbanColumn({
                     canEdit={canEdit}
                     isFocused={selectedCursorTaskId === task.id}
                     isDimmed={isDimmed}
+                    justDropped={lastDroppedTaskId === task.id}
+                    staggerIndex={staggerEnabled && idx < 8 ? idx : null}
                     activeSpotlightTag={activeSpotlightTag}
                     onHoverTag={onHoverTag}
                     onClickTag={onClickTag}

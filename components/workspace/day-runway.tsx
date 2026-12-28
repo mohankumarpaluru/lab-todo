@@ -304,7 +304,10 @@ export function DayRunway({
                 className="pointer-events-none absolute inset-x-0 z-30 flex items-center"
                 style={{ top: nowTop }}
               >
-                <span className="-ml-[4.5px] size-2 rounded-full bg-accent ring-2 ring-surface" />
+                <span className="relative -ml-[4.5px] flex size-2 items-center justify-center">
+                  <span className="animate-now-bead absolute inset-0 rounded-full bg-accent" />
+                  <span className="relative size-2 rounded-full bg-accent ring-2 ring-surface" />
+                </span>
                 <span className="h-[1.5px] flex-1 bg-accent/85" />
               </div>
             ) : null}
@@ -362,13 +365,23 @@ export function DayRunway({
                     borderLeftColor: accentVar,
                   }}
                   className={cn(
-                    'group/block absolute z-10 overflow-hidden rounded-[6px] border border-l-[3px] border-line bg-surface px-2 py-1 shadow-pop transition-colors',
+                    'group/block absolute z-10 rounded-[6px] border border-l-[3px] border-line bg-surface px-2 py-1 shadow-pop transition-colors',
                     task.editable
                       ? 'cursor-grab touch-none hover:border-line-strong active:cursor-grabbing'
                       : 'cursor-default',
-                    isDraggingThis && 'z-40 border-accent ring-2 ring-accent-soft',
+                    isDraggingThis ? 'z-40 overflow-visible border-accent ring-2 ring-accent-soft' : 'overflow-hidden',
                   )}
                 >
+                  {isDraggingThis ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-6 left-0 z-50 whitespace-nowrap rounded-[5px] border border-accent/60 bg-dock px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-accent shadow-pop"
+                    >
+                      {formatMinuteOfDay(task.scheduledStartMinute)}–
+                      {formatMinuteOfDay(task.scheduledStartMinute + task.scheduledDurationMinutes)} ·{' '}
+                      {task.scheduledDurationMinutes}m
+                    </span>
+                  ) : null}
                   <div className="flex min-w-0 items-start justify-between gap-1">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[11px] font-medium leading-tight text-ink">{task.title}</p>

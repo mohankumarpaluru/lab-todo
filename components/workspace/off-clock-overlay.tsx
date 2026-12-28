@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { MoonStar, Sun } from 'lucide-react'
 import { formatDuration } from '@/lib/workspace/dates'
 import type { ShutdownReceiptData } from '@/lib/workspace/focus-rhythm'
+import { DotSpotlight } from './ui/dot-spotlight'
 
 interface OffClockOverlayProps {
   open: boolean
@@ -25,17 +26,19 @@ export function OffClockOverlay({ open, receipt, tomorrowIntent, onDismiss }: Of
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.24 }}
-          className="fixed inset-0 z-[84] flex items-center justify-center bg-canvas/95 px-6 backdrop-blur-[4px]"
+          className="lab-canvas-bg fixed inset-0 z-[84] flex items-center justify-center overflow-hidden bg-canvas/95 px-6 backdrop-blur-[4px]"
         >
+          <DotSpotlight />
           <motion.div
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-            className="w-full max-w-[440px] text-center"
+            className="relative z-10 w-full max-w-[440px] text-center"
           >
-            <div className="mx-auto mb-5 inline-flex size-11 items-center justify-center rounded-full border border-line-strong bg-surface text-accent">
-              <MoonStar className="size-5" aria-hidden="true" />
+            <div className="relative mx-auto mb-5 inline-flex size-11 items-center justify-center rounded-full border border-line-strong bg-surface text-accent">
+              <span aria-hidden="true" className="dial-halo pointer-events-none absolute -inset-3 rounded-full" />
+              <MoonStar className="relative z-10 size-5" aria-hidden="true" />
             </div>
 
             <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-dim">

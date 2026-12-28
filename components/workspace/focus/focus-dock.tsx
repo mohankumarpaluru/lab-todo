@@ -246,12 +246,15 @@ export function FocusDock({ accent }: FocusDockProps) {
               <motion.div
                 key="active-pill"
                 layout
-                initial={{ opacity: 0, y: 10, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.12 } }}
-                transition={{ ...SPRING, opacity: { duration: 0.16 } }}
+                initial={{ opacity: 0, y: 10, scale: 0.96, filter: 'blur(2px)' }}
+                animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, y: 8, scale: 0.96, filter: 'blur(2px)', transition: { duration: 0.12 } }}
+                transition={{ ...SPRING, opacity: { duration: 0.16 }, filter: { duration: 0.16 } }}
                 aria-label="Active focus timer"
-                className="flex h-12 max-w-full items-center gap-1 rounded-full border border-line-strong bg-dock/95 pl-3 pr-1.5 shadow-modal backdrop-blur"
+                className={cn(
+                  'flex h-12 max-w-full items-center gap-1 rounded-full border border-line-strong bg-dock/95 pl-3 pr-1.5 shadow-modal backdrop-blur',
+                  running && 'dock-active-glow',
+                )}
               >
                 <span className="inline-flex min-w-0 max-w-[92px] items-center gap-1.5 sm:max-w-[180px]">
                   <span
@@ -330,10 +333,10 @@ export function FocusDock({ accent }: FocusDockProps) {
               <motion.div
                 key="idle-pill"
                 layout
-                initial={{ opacity: 0, y: 10, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.12 } }}
-                transition={{ ...SPRING, opacity: { duration: 0.16 } }}
+                initial={{ opacity: 0, y: 10, scale: 0.96, filter: 'blur(2px)' }}
+                animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, y: 8, scale: 0.96, filter: 'blur(2px)', transition: { duration: 0.12 } }}
+                transition={{ ...SPRING, opacity: { duration: 0.16 }, filter: { duration: 0.16 } }}
                 aria-label="Focus dock"
                 className="flex h-12 max-w-full items-center gap-0.5 rounded-full border border-line-strong bg-dock/95 px-1.5 shadow-modal backdrop-blur"
               >

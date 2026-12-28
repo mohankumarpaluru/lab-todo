@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { ThemeToggle } from './theme-toggle'
 import { Button } from './ui/button'
 import { Field } from './ui/bits'
+import { DotSpotlight } from './ui/dot-spotlight'
 import { PasswordInput } from './ui/password-input'
 import { useWorkspace } from './workspace-provider'
 
@@ -46,12 +47,13 @@ export function LoginView() {
   }
 
   return (
-    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center px-4 py-10">
-      <div className="absolute right-4 top-4">
+    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
+      <DotSpotlight />
+      <div className="absolute right-4 top-4 z-10">
         <ThemeToggle compact />
       </div>
 
-      <div className="w-full max-w-[368px]">
+      <div className="relative z-10 w-full max-w-[368px]">
         <div
           className={cn(
             'card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal',

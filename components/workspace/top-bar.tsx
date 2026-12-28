@@ -1,8 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
+  Bell,
   ChevronsUpDown,
   Columns3,
   Keyboard,
@@ -18,6 +19,7 @@ import { accentDotClass, resolveAccent } from '@/lib/workspace/accents'
 import { cn } from '@/lib/utils'
 import { ChangePasswordModal } from './change-password-modal'
 import { FilterButton } from './filters'
+import { useFocus } from './focus/focus-provider'
 import { ThemeToggle } from './theme-toggle'
 import { IconButton } from './ui/button'
 import { Initials, Kbd } from './ui/bits'
@@ -42,15 +44,16 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
     keycapHudEnabled,
     setKeycapHudEnabled,
   } = useWorkspace()
+  const focus = useFocus()
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [modifier, setModifier] = useState('⌘')
+  const [milestoneKey, setMilestoneKey] = useState(0)
+  const prevDoneRef = useRef<{ boardId: string; percent: number } | null>(null)
 
   useEffect(() => {
     const platform = typeof navigator !== 'undefined' ? `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}` : ''
     if (platform && !/Mac|iPhone|iPad|iPod/i.test(platform)) setModifier('Ctrl')
   }, [])
-
-  if (!session) return null
 
   const onBoard = route.name === 'board'
   const activeBoardId = onBoard ? route.boardId : null
@@ -61,6 +64,20 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const totalCount = board?.tasks.length ?? 0
   const doneCount = board ? board.tasks.filter((task) => task.completed).length : 0
   const donePercent = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
+
+  useEffect(() => {
+    if (!onBoard || !board || totalCount === 0) {
+      prevDoneRef.current = null
+      return
+    }
+    const prev = prevDoneRef.current
+    if (prev && prev.boardId === board.id && prev.percent < 100 && donePercent === 100) {
+      setMilestoneKey((k) => k + 1)
+    }
+    prevDoneRef.current = { boardId: board.id, percent: donePercent }
+  }, [onBoard, board, totalCount, donePercent])
+
+  if (!session) return null
 
   return (
     <header
@@ -202,6 +219,13 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
               checked: keycapHudEnabled,
               onSelect: () => setKeycapHudEnabled(!keycapHudEnabled),
             },
+            {
+              id: 'browser-notify',
+              label: 'Browser notifications',
+              icon: Bell,
+              checked: focus.notificationsEnabled,
+              onSelect: () => void focus.toggleNotifications(),
+            },
             ...(permissions.canManageUsers
               ? [
                   {
@@ -225,12 +249,16 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         />
       </div>
 
-      {/* 2px board completion hairline along bottom edge of top bar */}
+      {/* 2px board completion hairline along bottom edge of top bar (pulses once on hitting 100%) */}
       {onBoard && board ? (
         <span
+          key={milestoneKey}
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-px left-0 h-[2px] bg-accent transition-[width] duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
-          style={{ width: `${donePercent}%` }}
+          className={cn(
+            'pointer-events-none absolute -bottom-px left-0 h-[2px] w-full origin-left bg-accent transition-transform duration-500 ease-[cubic-bezier(0.2,0,0,1)]',
+            milestoneKey > 0 && donePercent === 100 && 'animate-milestone-pulse',
+          )}
+          style={{ transform: `scaleX(${donePercent / 100})` }}
         />
       ) : null}
 
