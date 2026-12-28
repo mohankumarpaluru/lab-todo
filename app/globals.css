@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Monospace superfamily: Monaspace Neon (UI/metadata) + Monaspace Krypton (instrument numerals), self-hosted via next/font/local */
+/* Monospace: Monaspace Neon variable font, self-hosted via next/font/local */
 
 @custom-variant dark (&:where(.dark, .dark *, [data-theme='dark'], [data-theme='dark'] *));
 
@@ -43,7 +43,7 @@
 
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: var(--font-monaspace-neon), ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Segoe UI Symbol', monospace;
-  --font-mono-display: var(--font-monaspace-krypton), var(--font-monaspace-neon), ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --font-mono-display: var(--font-monaspace-neon), ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
   --spacing-topbar: 50px;
 

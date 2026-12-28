@@ -20,15 +20,6 @@ const monaspaceNeon = localFont({
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'Segoe UI Symbol', 'monospace'],
 })
 
-const monaspaceKrypton = localFont({
-  src: './fonts/monaspace-krypton-latin-wght.woff2',
-  weight: '200 800',
-  style: 'normal',
-  variable: '--font-monaspace-krypton',
-  display: 'swap',
-  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
-})
-
 export const metadata: Metadata = {
   title: { default: 'lab / todo', template: '%s · lab / todo' },
   description: 'A private daily task, Kanban, and focus workspace.',
@@ -62,7 +53,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${monaspaceNeon.variable} ${monaspaceKrypton.variable} bg-canvas`}
+      className={`${geistSans.variable} ${monaspaceNeon.variable} bg-canvas`}
       suppressHydrationWarning
     >
       <head>

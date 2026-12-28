@@ -1,11 +1,18 @@
 import type { ReactNode } from 'react'
-import { CheckSquare, SignalHigh, SignalLow, SignalMedium, type LucideIcon } from 'lucide-react'
+import { CheckSquare, CornerDownLeft, SignalHigh, SignalLow, SignalMedium, type LucideIcon } from 'lucide-react'
 import { checklistProgress } from '@/lib/workspace/checklist'
 import { getTagToneClass } from '@/lib/workspace/visual-tokens'
 import { PRIORITY_LABEL, type Priority } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
+  if (children === '↵') {
+    return (
+      <kbd className={cn('kbd inline-flex items-center justify-center', className)} aria-label="Enter">
+        <CornerDownLeft className="size-2.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+      </kbd>
+    )
+  }
   return <kbd className={cn('kbd', className)}>{children}</kbd>
 }
 
