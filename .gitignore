@@ -18,6 +18,7 @@ yarn-error.log*
 
 # env files
 .env*
+*.env
 !.env.example
 
 # local development fallback store (never used in production)

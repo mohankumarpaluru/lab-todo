@@ -209,7 +209,7 @@ module.exports = {
     return [
       {
         source: '/todo/:path*',
-        destination: 'https://<this-todo-project>.vercel.app/todo/:path*',
+        destination: 'https://lab-todo.vercel.app/todo/:path*',
       },
     ]
   },
