@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
+import { Geist } from 'next/font/google'
+import localFont from 'next/font/local'
 import { WorkspaceApp } from '@/components/workspace/workspace-app'
 import './globals.css'
 
@@ -10,11 +11,22 @@ const geistSans = Geist({
   display: 'swap',
 })
 
-const geistMono = Geist_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-geist-mono',
+const monaspaceNeon = localFont({
+  src: './fonts/monaspace-neon-latin-wght.woff2',
+  weight: '200 800',
+  style: 'normal',
+  variable: '--font-monaspace-neon',
   display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'Segoe UI Symbol', 'monospace'],
+})
+
+const monaspaceKrypton = localFont({
+  src: './fonts/monaspace-krypton-latin-wght.woff2',
+  weight: '200 800',
+  style: 'normal',
+  variable: '--font-monaspace-krypton',
+  display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
 })
 
 export const metadata: Metadata = {
@@ -23,7 +35,12 @@ export const metadata: Metadata = {
   applicationName: 'lab / todo',
   robots: { index: false, follow: false },
   icons: {
-    icon: [{ url: '/todo/icon.svg', type: 'image/svg+xml' }],
+    icon: [
+      { url: '/todo/icon.svg', type: 'image/svg+xml' },
+      { url: '/todo/icon-dark-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: dark)' },
+      { url: '/todo/icon-light-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: light)' },
+    ],
+    apple: [{ url: '/todo/apple-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 }
 
@@ -45,7 +62,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} bg-canvas`}
+      className={`${geistSans.variable} ${monaspaceNeon.variable} ${monaspaceKrypton.variable} bg-canvas`}
       suppressHydrationWarning
     >
       <head>

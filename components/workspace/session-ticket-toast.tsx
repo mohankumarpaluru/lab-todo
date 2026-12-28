@@ -52,7 +52,7 @@ export function SessionTicketToast({ ticket, onDismiss }: SessionTicketToastProp
       exit={{ y: 14, opacity: 0, scaleY: 0.85, transition: { duration: 0.14 } }}
       transition={{ type: 'spring', stiffness: 420, damping: 32 }}
       style={{ transformOrigin: 'bottom center' }}
-      className="ticket-perforated pointer-events-auto mb-2 w-[min(320px,calc(100vw-28px))] rounded-t-[10px] border border-b-0 border-line-strong bg-surface px-3.5 pb-3 pt-2.5 font-mono shadow-modal"
+      className="ticket-perforated animate-ticket-feed pointer-events-auto mb-2 w-[min(320px,calc(100vw-28px))] rounded-t-[10px] border border-b-0 border-line-strong bg-surface px-3.5 pb-3 pt-2.5 font-mono shadow-modal"
     >
       <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em] text-dim">
         <span>{ticket.kind === 'focus_block' ? 'Focus Receipt' : 'Completion Ticket'}</span>

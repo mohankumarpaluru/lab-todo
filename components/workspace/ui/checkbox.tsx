@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { cn } from '@/lib/utils'
+import { TickBurst } from './tick-burst'
 
 interface TaskCheckboxProps {
   checked: boolean
@@ -42,7 +43,10 @@ export function TaskCheckbox({ checked, onToggle, label, disabled = false, class
       )}
     >
       {pulseId > 0 && checked ? (
-        <span key={pulseId} aria-hidden="true" className="checkbox-pulse pointer-events-none absolute inset-0 rounded-[5px]" />
+        <>
+          <span key={pulseId} aria-hidden="true" className="checkbox-pulse pointer-events-none absolute inset-0 rounded-[5px]" />
+          <TickBurst burstKey={pulseId} />
+        </>
       ) : null}
       <svg viewBox="0 0 12 12" className="size-3" fill="none" aria-hidden="true">
         <motion.path

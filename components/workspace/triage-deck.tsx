@@ -80,16 +80,29 @@ function TriageTopCard({
   task,
   day,
   exitDir,
+  dragDistance,
   onTrigger,
 }: {
   task: TodayTask
   day: string
   exitDir: ExitDir | null
+  dragDistance: ReturnType<typeof useMotionValue<number>>
   onTrigger: (action: TriageAction) => void
 }) {
   const x = useMotionValue(0)
   const y = useMotionValue(0)
   const rotate = useTransform(x, [-220, 0, 220], [-10, 0, 10])
+
+  useEffect(() => {
+    const sync = () => dragDistance.set(Math.min(1, Math.hypot(x.get(), y.get()) / 150))
+    const unsubX = x.on('change', sync)
+    const unsubY = y.on('change', sync)
+    return () => {
+      unsubX()
+      unsubY()
+      dragDistance.set(0)
+    }
+  }, [x, y, dragDistance])
 
   const rightOpacity = useTransform(x, [24, 105], [0, 1])
   const leftOpacity = useTransform(x, [-24, -105], [0, 1])
@@ -232,6 +245,11 @@ export function TriageDeck() {
   const [total, setTotal] = useState(0)
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [exitDir, setExitDir] = useState<ExitDir | null>(null)
+  const dragDistance = useMotionValue(0)
+  const peek1Y = useTransform(dragDistance, [0, 1], [14, 2])
+  const peek1Scale = useTransform(dragDistance, [0, 1], [0.958, 0.996])
+  const peek2Y = useTransform(dragDistance, [0, 1], [28, 14])
+  const peek2Scale = useTransform(dragDistance, [0, 1], [0.916, 0.958])
   const panelRef = useRef<HTMLDivElement>(null)
   const wasOpenRef = useRef(false)
   const day = today?.day ?? todayISO()
@@ -445,17 +463,18 @@ export function TriageDeck() {
               </div>
             </div>
 
-            {/* Physical peeking 2-card stack */}
+            {/* Physical peeking 2-card stack (lifts smoothly as top card is dragged) */}
             <div className="relative min-h-[296px] w-full pb-4">
               {peek
                 .map((task, idx) => ({ task, depth: idx + 1 }))
                 .reverse()
                 .map(({ task, depth }) => (
-                  <div
+                  <motion.div
                     key={`peek-${task.boardId}-${task.id}`}
                     aria-hidden="true"
                     style={{
-                      transform: `translateY(${depth * 14}px) scale(${1 - depth * 0.042})`,
+                      y: depth === 1 ? peek1Y : peek2Y,
+                      scale: depth === 1 ? peek1Scale : peek2Scale,
                       opacity: depth === 1 ? 0.92 : 0.72,
                       zIndex: 10 - depth,
                     }}
@@ -465,7 +484,7 @@ export function TriageDeck() {
                       <span className={cn('size-1.5 rounded-full', accentDotClass(task.boardAccent))} />
                       <span className="truncate">{task.boardTitle}</span>
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
 
               <AnimatePresence mode="popLayout">
@@ -475,6 +494,7 @@ export function TriageDeck() {
                     task={current}
                     day={day}
                     exitDir={exitDir}
+                    dragDistance={dragDistance}
                     onTrigger={takeAction}
                   />
                 ) : (

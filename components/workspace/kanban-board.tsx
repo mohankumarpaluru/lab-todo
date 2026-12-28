@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { motion, useMotionValue, useSpring } from 'motion/react'
 import {
   DndContext,
   DragOverlay,
@@ -82,12 +83,45 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
   const [activeId, setActiveId] = useState<string | null>(null)
   const [dragWidth, setDragWidth] = useState<number | undefined>(undefined)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
+  const [lastDroppedTaskId, setLastDroppedTaskId] = useState<string | null>(null)
   const [addingColumnId, setAddingColumnId] = useState<string | null>(null)
   const [addingColumn, setAddingColumn] = useState(false)
   const [newColumnTitle, setNewColumnTitle] = useState('')
   const [pillColumnId, setPillColumnId] = useState<string>(board.columns[0]?.id ?? '')
   const [hoveredTag, setHoveredTag] = useState<string | null>(null)
   const [pinnedTag, setPinnedTag] = useState<string | null>(null)
+
+  // Velocity-reactive drag tilt (-4.5deg..+4.5deg) driven purely by motion values (zero React re-renders).
+  const rawDragTilt = useMotionValue(0)
+  const dragTilt = useSpring(rawDragTilt, { stiffness: 360, damping: 28, mass: 0.5 })
+  const lastDragXRef = useRef<number | null>(null)
+  const lastDragTimeRef = useRef<number>(0)
+  const dropFlashTimerRef = useRef<number | null>(null)
+
+  // Board-switch-only 18ms stagger (runs strictly once per board.id mount/switch; never on add/drag/refresh).
+  const [staggerBoardId, setStaggerBoardId] = useState<string | null>(board.id)
+  const seenBoardIdsRef = useRef<Set<string>>(new Set([board.id]))
+  const currentBoardIdRef = useRef<string>(board.id)
+
+  useEffect(() => {
+    const isSwitch = currentBoardIdRef.current !== board.id
+    currentBoardIdRef.current = board.id
+    if (isSwitch) {
+      seenBoardIdsRef.current.add(board.id)
+      setStaggerBoardId(board.id)
+    }
+    const timer = window.setTimeout(() => {
+      setStaggerBoardId((curr) => (curr === board.id ? null : curr))
+    }, 420)
+    return () => window.clearTimeout(timer)
+  }, [board.id])
+
+  useEffect(
+    () => () => {
+      if (dropFlashTimerRef.current !== null) window.clearTimeout(dropFlashTimerRef.current)
+    },
+    [],
+  )
 
   const activeSpotlightTag = pinnedTag ?? hoveredTag
 
@@ -289,9 +323,24 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     setActiveId(String(event.active.id))
     setDragWidth(event.active.rect.current.initial?.width)
     setDropTarget(null)
+    lastDragXRef.current = event.active.rect.current.translated?.left ?? null
+    lastDragTimeRef.current = performance.now()
+    rawDragTilt.set(0)
   }
 
   function handleDragMove(event: DragMoveEvent | DragOverEvent) {
+    const left = event.active.rect.current.translated?.left
+    const now = performance.now()
+    if (typeof left === 'number' && lastDragXRef.current !== null) {
+      const dt = Math.max(8, now - lastDragTimeRef.current)
+      const vx = ((left - lastDragXRef.current) / dt) * 16
+      rawDragTilt.set(Math.max(-4.5, Math.min(4.5, vx * 0.45)))
+    }
+    if (typeof left === 'number') {
+      lastDragXRef.current = left
+      lastDragTimeRef.current = now
+    }
+
     const next = resolveDrop(String(event.active.id), event.over, event.active.rect.current.translated)
     setDropTarget((previous) => {
       if (!next) return null
@@ -314,11 +363,16 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     setActiveId(null)
     setDragWidth(undefined)
     setDropTarget(null)
+    lastDragXRef.current = null
+    rawDragTilt.set(0)
     if (!target) return
     const task = board.tasks.find((candidate) => candidate.id === draggedId)
     if (!task) return
     const originIndex = columnTasks(board.tasks, task.columnId).findIndex((candidate) => candidate.id === draggedId)
     if (task.columnId === target.columnId && originIndex === target.index) return
+    setLastDroppedTaskId(draggedId)
+    if (dropFlashTimerRef.current !== null) window.clearTimeout(dropFlashTimerRef.current)
+    dropFlashTimerRef.current = window.setTimeout(() => setLastDroppedTaskId(null), 460)
     void moveTask(board.id, draggedId, { columnId: target.columnId, index: target.index })
   }
 
@@ -327,6 +381,8 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     setActiveId(null)
     setDragWidth(undefined)
     setDropTarget(null)
+    lastDragXRef.current = null
+    rawDragTilt.set(0)
   }
 
   const shouldIgnoreClick = useCallback(() => Date.now() - dragEndedAt.current < 250, [])
@@ -464,6 +520,8 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
               canManageBoard={canManageBoard}
               activeId={activeId}
               dropSlot={dropTarget && dropTarget.columnId === column.id ? dropTarget.slot : null}
+              lastDroppedTaskId={lastDroppedTaskId}
+              staggerEnabled={staggerBoardId === board.id}
               selectedCursorTaskId={cursorTaskId}
               activeSpotlightTag={activeSpotlightTag}
               onHoverTag={setHoveredTag}
@@ -523,11 +581,14 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
 
         </div>
 
-        <DragOverlay dropAnimation={{ duration: 170, easing: 'cubic-bezier(0.2, 0, 0, 1)' }}>
+        <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' }}>
           {activeTask ? (
-            <div style={{ width: dragWidth }} className="pointer-events-none origin-center">
+            <motion.div
+              style={{ width: dragWidth, rotate: dragTilt }}
+              className="pointer-events-none origin-center"
+            >
               <TaskCardStatic task={activeTask} className="shadow-drag" />
-            </div>
+            </motion.div>
           ) : null}
         </DragOverlay>
       </DndContext>

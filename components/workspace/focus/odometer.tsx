@@ -45,7 +45,7 @@ export function Odometer({ value, className }: OdometerProps) {
     <span
       role="timer"
       aria-label={value}
-      className={cn('inline-flex items-center font-mono tabular-nums leading-none', className)}
+      className={cn('inline-flex items-center font-mono-display tabular-nums leading-none', className)}
     >
       {groups.map((group, groupIndex) => (
         <Fragment key={groupIndex}>

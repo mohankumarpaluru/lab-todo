@@ -1,6 +1,15 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  buildDynamicFaviconHref,
+  formatTabTitle,
+  getNotificationPermission,
+  requestNotificationPermission,
+  sendPhaseNotification,
+  type FaviconPhase,
+  type NotificationPermissionState,
+} from '@/lib/workspace/browser-notify'
 import { formatClock, formatDuration } from '@/lib/workspace/dates'
 import { createSessionTicket } from '@/lib/workspace/focus-rhythm'
 import { soundEngine, ZERO_SOUND_MIXER, type SoundMixerState } from '@/lib/workspace/sound-engine'
@@ -9,6 +18,7 @@ import { useWorkspace } from '../workspace-provider'
 
 const STORAGE_KEY = 'lab-todo:focus'
 const AUDIO_KEY = 'lab-todo:focus-audio'
+const NOTIFY_KEY = 'lab-todo:focus-notify'
 const MIXER_KEY = 'lab-todo:sound-mixer'
 const LOG_AFTER_SECONDS = 60
 
@@ -160,6 +170,9 @@ export interface FocusContextValue {
   closeStage: () => void
   audioEnabled: boolean
   setAudioEnabled: (enabled: boolean) => void
+  notificationsEnabled: boolean
+  notificationPermission: NotificationPermissionState
+  toggleNotifications: () => Promise<void>
   soundMixer: SoundMixerState
   setSoundMixer: (next: SoundMixerState) => void
   resetSoundMixer: () => void
@@ -195,11 +208,16 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState<number>(0)
   const [hydrated, setHydrated] = useState(false)
   const [audioEnabled, setAudioEnabledState] = useState(false)
+  const [notificationsEnabled, setNotificationsEnabledState] = useState(false)
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermissionState>('default')
   const [soundMixer, setSoundMixerState] = useState<SoundMixerState>(ZERO_SOUND_MIXER)
   const [stageOpen, setStageOpen] = useState(false)
 
   const stateRef = useRef<PersistedFocusState>(INITIAL)
   const audioRef = useRef(false)
+  const notifyRef = useRef(false)
+  const originalTitleRef = useRef<string | null>(null)
+  const originalIconRef = useRef<string | null>(null)
   const finishingRef = useRef(false)
   const logRef = useRef(workspace.logFocusSession)
   const completeRef = useRef(workspace.setTaskCompletedAnywhere)
@@ -235,6 +253,17 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     }
     audioRef.current = audio
     setAudioEnabledState(audio)
+
+    const perm = getNotificationPermission()
+    setNotificationPermission(perm)
+    let notify = false
+    try {
+      notify = window.localStorage.getItem(NOTIFY_KEY) === 'on' && perm === 'granted'
+    } catch {
+      notify = false
+    }
+    notifyRef.current = notify
+    setNotificationsEnabledState(notify)
 
     try {
       const rawMixer = window.localStorage.getItem(MIXER_KEY)
@@ -352,6 +381,27 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       })
     }
     soundEngine.playChime(audioRef.current)
+    if (current.phase === 'focus') {
+      sendPhaseNotification({
+        enabled: notifyRef.current,
+        title: 'Focus block complete',
+        body: current.autoAdvance
+          ? `${current.breakMinutes}m break started — ${current.attachment?.title ?? current.sessionLabel ?? 'Free focus'}`
+          : `Ready for your ${current.breakMinutes}m break.`,
+        tag: 'lab-todo-focus-phase',
+        silent: audioRef.current,
+      })
+    } else {
+      sendPhaseNotification({
+        enabled: notifyRef.current,
+        title: 'Break complete',
+        body: current.autoAdvance
+          ? `${current.focusMinutes}m focus started.`
+          : `Ready to start your next ${current.focusMinutes}m block.`,
+        tag: 'lab-todo-focus-phase',
+        silent: audioRef.current,
+      })
+    }
     finishingRef.current = false
   }, [dispatchFocus, updateState])
 
@@ -610,6 +660,46 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     if (enabled) soundEngine.playDetent(true)
   }, [])
 
+  const toggleNotifications = useCallback(async () => {
+    const currentPerm = getNotificationPermission()
+    setNotificationPermission(currentPerm)
+    if (currentPerm === 'unsupported') {
+      toastRef.current({ message: 'Browser notifications aren’t supported here.', tone: 'danger', duration: 3000 })
+      return
+    }
+    if (notifyRef.current) {
+      notifyRef.current = false
+      setNotificationsEnabledState(false)
+      try {
+        window.localStorage.setItem(NOTIFY_KEY, 'off')
+      } catch {
+        // Ignore storage failures.
+      }
+      toastRef.current({ message: 'Phase notifications paused.', duration: 2200 })
+      return
+    }
+    const perm = currentPerm === 'granted' ? 'granted' : await requestNotificationPermission()
+    setNotificationPermission(perm)
+    if (perm !== 'granted') {
+      notifyRef.current = false
+      setNotificationsEnabledState(false)
+      toastRef.current({
+        message: 'Notifications blocked in browser settings.',
+        tone: 'danger',
+        duration: 3600,
+      })
+      return
+    }
+    notifyRef.current = true
+    setNotificationsEnabledState(true)
+    try {
+      window.localStorage.setItem(NOTIFY_KEY, 'on')
+    } catch {
+      // Ignore storage failures.
+    }
+    toastRef.current({ message: 'Hidden-tab notifications enabled.', duration: 2400 })
+  }, [])
+
   const setSoundMixer = useCallback((next: SoundMixerState) => {
     setSoundMixerState(next)
     const anyOn = next.brownNoise > 0.01 || next.softRain > 0.01 || next.deepHum > 0.01
@@ -640,13 +730,67 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     ? Math.max(0, Math.min(1, phaseDurationSeconds > 0 ? elapsedSeconds / phaseDurationSeconds : 0))
     : (elapsedSeconds % 60) / 60
   const active = state.status !== 'idle' || state.attachment !== null || state.sessionLabel !== null
+  const displayClock = formatClock(displaySeconds)
+  const onLoginRoute = workspace.route.name === 'login'
+  const canShowTabIndicator = Boolean(workspace.session) && !workspace.session?.mustChangePassword && !onLoginRoute && active
+
+  // Live document.title countdown + dynamic SVG favicon (never overrides /login; restores cleanly on stop/sign-out/unmount).
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    if (originalTitleRef.current === null) originalTitleRef.current = document.title
+    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+    if (link && originalIconRef.current === null) originalIconRef.current = link.href
+
+    const restore = () => {
+      if (originalTitleRef.current !== null) document.title = originalTitleRef.current
+      const currentLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+      if (currentLink && originalIconRef.current !== null && currentLink.href !== originalIconRef.current) {
+        currentLink.href = originalIconRef.current
+      }
+    }
+
+    if (!canShowTabIndicator) {
+      restore()
+      return
+    }
+
+    document.title = formatTabTitle({
+      active: true,
+      running: state.status === 'running',
+      display: displayClock,
+      label: state.attachment?.title ?? state.sessionLabel,
+      phase: state.phase,
+    })
+
+    const phase: FaviconPhase =
+      state.status === 'running' ? (state.phase === 'break' ? 'break' : 'focus') : 'paused'
+    const iconHref = buildDynamicFaviconHref(phase)
+    let iconLink = link
+    if (!iconLink) {
+      iconLink = document.createElement('link')
+      iconLink.rel = 'icon'
+      iconLink.type = 'image/svg+xml'
+      document.head.appendChild(iconLink)
+      if (originalIconRef.current === null) originalIconRef.current = '/todo/icon.svg'
+    }
+    iconLink.href = iconHref
+  }, [canShowTabIndicator, state.status, state.phase, state.attachment?.title, state.sessionLabel, displayClock])
+
+  useEffect(() => {
+    return () => {
+      if (typeof document === 'undefined') return
+      if (originalTitleRef.current !== null) document.title = originalTitleRef.current
+      const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+      if (link && originalIconRef.current !== null) link.href = originalIconRef.current
+    }
+  }, [])
 
   const value: FocusContextValue = {
     state,
     now,
     elapsedSeconds,
     displaySeconds,
-    display: formatClock(displaySeconds),
+    display: displayClock,
     progress,
     phaseDurationSeconds,
     active,
@@ -655,6 +799,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     closeStage,
     audioEnabled,
     setAudioEnabled,
+    notificationsEnabled,
+    notificationPermission,
+    toggleNotifications,
     soundMixer,
     setSoundMixer,
     resetSoundMixer,

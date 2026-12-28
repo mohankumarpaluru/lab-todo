@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   AudioLines,
+  Bell,
+  BellOff,
   Minimize2,
   Pause,
   Play,
@@ -21,6 +23,7 @@ import { MarkdownContent } from '../markdown-content'
 import { Button, IconButton } from '../ui/button'
 import { Kbd } from '../ui/bits'
 import { useScrollLock } from '../ui/dialog'
+import { DotSpotlight } from '../ui/dot-spotlight'
 import { Segmented } from '../ui/segmented'
 import { useWorkspace } from '../workspace-provider'
 import { FOCUS_PRESETS, useFocus, type FocusMode } from './focus-provider'
@@ -30,12 +33,16 @@ import { SoundMixerPanel } from './sound-mixer-panel'
 
 const DIAL_TICKS = Array.from({ length: 60 }, (_, index) => index)
 
-function FocusDial({ progress }: { progress: number }) {
+function FocusDial({ progress, running }: { progress: number; running: boolean }) {
   const radius = 88
   const circumference = 2 * Math.PI * radius
   const clamped = Math.max(0, Math.min(1, progress))
+  const activeTickCount = Math.round(clamped * 60)
+  const beadAngle = (clamped * 360 - 90) * (Math.PI / 180)
+  const beadX = 120 + Math.cos(beadAngle) * radius
+  const beadY = 120 + Math.sin(beadAngle) * radius
   return (
-    <svg viewBox="0 0 240 240" className="absolute inset-0 size-full" aria-hidden="true">
+    <svg viewBox="0 0 240 240" className="relative z-10 size-full" aria-hidden="true">
       <defs>
         <radialGradient id="focus-dial-face" cx="50%" cy="36%" r="72%">
           <stop offset="0%" stopColor="var(--bg-surface)" />
@@ -47,6 +54,7 @@ function FocusDial({ progress }: { progress: number }) {
       <circle cx="120" cy="120" r="90.5" fill="none" stroke="var(--bg-raised)" strokeWidth="1" />
       {DIAL_TICKS.map((tick) => {
         const major = tick % 5 === 0
+        const lit = tick < activeTickCount
         const angle = (tick * 6 * Math.PI) / 180
         const inner = major ? 97 : 104
         const outer = 112
@@ -60,9 +68,10 @@ function FocusDial({ progress }: { progress: number }) {
             x2={120 + sin * outer}
             y2={120 - cos * outer}
             stroke="currentColor"
-            strokeWidth={major ? 1.8 : 1}
+            strokeWidth={major ? (lit ? 2.1 : 1.8) : lit ? 1.3 : 1}
             strokeLinecap="round"
-            className={major ? 'text-line-strong' : 'text-line'}
+            style={{ transition: 'color 180ms ease, opacity 180ms ease' }}
+            className={lit ? 'text-accent opacity-95' : major ? 'text-line-strong' : 'text-line'}
           />
         )
       })}
@@ -81,6 +90,17 @@ function FocusDial({ progress }: { progress: number }) {
         className="text-accent"
         style={{ transition: 'stroke-dashoffset 340ms linear' }}
       />
+      {clamped > 0.002 ? (
+        <circle
+          cx={beadX}
+          cy={beadY}
+          r={running ? 4.2 : 3.2}
+          fill="var(--accent)"
+          stroke="var(--bg-surface)"
+          strokeWidth="1.5"
+          style={{ transition: 'cx 340ms linear, cy 340ms linear' }}
+        />
+      ) : null}
     </svg>
   )
 }
@@ -307,6 +327,7 @@ export function FocusStage() {
             backgroundRepeat: 'no-repeat',
           }}
         >
+          <DotSpotlight />
           <header className="relative z-20 flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-line px-4 sm:px-8">
             <div className="flex items-center gap-3">
               <Segmented
@@ -358,6 +379,37 @@ export function FocusStage() {
 
               <button
                 type="button"
+                onClick={() => void focus.toggleNotifications()}
+                aria-pressed={focus.notificationsEnabled}
+                aria-label={
+                  focus.notificationPermission === 'denied'
+                    ? 'Browser notifications blocked in settings'
+                    : focus.notificationsEnabled
+                      ? 'Browser notifications on. Mute hidden-tab alerts'
+                      : 'Enable hidden-tab browser notifications'
+                }
+                title={
+                  focus.notificationPermission === 'denied'
+                    ? 'Notifications blocked in browser'
+                    : focus.notificationsEnabled
+                      ? 'Hidden-tab notifications on'
+                      : 'Notify when tab is hidden'
+                }
+                data-notify-toggle="true"
+                className={cn(
+                  'lab-press inline-flex size-8 items-center justify-center rounded-[8px] border border-line bg-surface transition-colors duration-[120ms] hover:border-line-strong',
+                  focus.notificationsEnabled ? 'border-accent/50 bg-accent-soft text-accent' : 'text-muted hover:text-ink',
+                )}
+              >
+                {focus.notificationsEnabled ? (
+                  <Bell className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <BellOff className="size-3.5" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => focus.setAudioEnabled(!focus.audioEnabled)}
                 aria-pressed={focus.audioEnabled}
                 aria-label={focus.audioEnabled ? 'Audio on. Mute sounds' : 'Audio off. Unmute sounds'}
@@ -389,10 +441,16 @@ export function FocusStage() {
           </header>
 
           <div className="mx-auto flex w-full max-w-[1120px] flex-1 flex-col gap-7 px-5 pb-12 pt-6 sm:px-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] lg:items-start lg:gap-10">
-            <section className="flex flex-col items-center gap-5" aria-label="Timer">
+            <section className="relative z-10 flex flex-col items-center gap-5" aria-label="Timer">
               <div className="relative flex aspect-square w-full max-w-[320px] items-center justify-center sm:max-w-[364px]">
-                <FocusDial progress={focus.progress} />
-                <div className="relative z-10 flex flex-col items-center gap-1.5">
+                {running ? (
+                  <span
+                    aria-hidden="true"
+                    className="dial-halo pointer-events-none absolute -inset-6 rounded-full"
+                  />
+                ) : null}
+                <FocusDial progress={focus.progress} running={running} />
+                <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5">
                   <span className="font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted">
                     {phaseLabel}
                   </span>

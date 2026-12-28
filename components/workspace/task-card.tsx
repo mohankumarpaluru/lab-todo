@@ -176,7 +176,7 @@ export function TaskCardStatic({ task, className }: { task: Task; className?: st
   return (
     <div
       className={cn(
-        'lab-surface-card rotate-[1.5deg] rounded-[10px] border border-accent/60 bg-surface px-3 py-2.5',
+        'lab-surface-card rounded-[10px] border border-accent/60 bg-surface px-3 py-2.5',
         className,
       )}
     >
@@ -202,6 +202,8 @@ interface SortableTaskCardProps {
   canEdit: boolean
   isFocused?: boolean
   isDimmed?: boolean
+  justDropped?: boolean
+  staggerIndex?: number | null
   activeSpotlightTag?: string | null
   onHoverTag?: (tag: string | null) => void
   onClickTag?: (tag: string) => void
@@ -218,6 +220,8 @@ export function SortableTaskCard({
   canEdit,
   isFocused = false,
   isDimmed = false,
+  justDropped = false,
+  staggerIndex = null,
   activeSpotlightTag = null,
   onHoverTag,
   onClickTag,
@@ -277,21 +281,36 @@ export function SortableTaskCard({
     )
   }
 
+  function handleCardPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'mouse') return
+    const rect = event.currentTarget.getBoundingClientRect()
+    event.currentTarget.style.setProperty('--spot-x', `${event.clientX - rect.left}px`)
+    event.currentTarget.style.setProperty('--spot-y', `${event.clientY - rect.top}px`)
+  }
+
   return (
     <motion.li
       ref={setNodeRef}
       layout="position"
-      transition={{ layout: { type: 'spring', stiffness: 520, damping: 42, mass: 0.7 } }}
+      initial={staggerIndex !== null ? { opacity: 0, y: 8 } : false}
+      animate={
+        justDropped
+          ? { opacity: isDragging ? 0 : isDimmed ? 0.25 : 1, y: 0, scale: [1.028, 1] }
+          : { opacity: isDragging ? 0 : isDimmed ? 0.25 : 1, y: 0, scale: 1 }
+      }
+      transition={{
+        layout: { type: 'spring', stiffness: 520, damping: 42, mass: 0.7 },
+        opacity: { duration: 0.18, delay: staggerIndex !== null ? staggerIndex * 0.018 : 0 },
+        y: { duration: 0.2, delay: staggerIndex !== null ? staggerIndex * 0.018 : 0, ease: [0.22, 1, 0.36, 1] },
+        scale: justDropped ? { type: 'spring', stiffness: 540, damping: 24 } : { duration: 0.12 },
+      }}
       data-task-id={task.id}
       data-dimmed={isDimmed ? 'true' : 'false'}
       data-cursor-focused={isFocused ? 'true' : 'false'}
-      style={{
-        opacity: isDragging ? 0 : isDimmed ? 0.25 : 1,
-        transition: 'opacity 180ms ease',
-      }}
       className={cn('group relative list-none', isDragging && 'z-10')}
     >
       <div
+        onPointerMove={handleCardPointerMove}
         onPointerDown={(event) => {
           if (!canEdit || event.pointerType !== 'mouse' || event.button !== 0) return
           pointerDown?.(event)
@@ -301,6 +320,16 @@ export function SortableTaskCard({
           isTimerActive ? 'border-accent/70 ring-1 ring-accent/20' : 'border-line',
         )}
       >
+        <span
+          aria-hidden="true"
+          className="tile-spotlight pointer-events-none absolute inset-0 rounded-[9px] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+        />
+        {justDropped ? (
+          <span
+            aria-hidden="true"
+            className="drop-flash-ring pointer-events-none absolute inset-0 z-[3] rounded-[10px] border border-accent"
+          />
+        ) : null}
         {/* Gliding keyboard cursor selection frame (J/K/H/L) */}
         {isFocused && !isDragging ? (
           <motion.div

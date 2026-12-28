@@ -4,9 +4,11 @@ import { useId, useRef, useState, type FormEvent } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { WorkspaceError } from '@/lib/workspace/errors'
 import { cn } from '@/lib/utils'
+import { BrandWordmark } from './brand-mark'
 import { ThemeToggle } from './theme-toggle'
 import { Button } from './ui/button'
 import { Field } from './ui/bits'
+import { DotSpotlight } from './ui/dot-spotlight'
 import { PasswordInput } from './ui/password-input'
 import { useWorkspace } from './workspace-provider'
 
@@ -46,12 +48,13 @@ export function LoginView() {
   }
 
   return (
-    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center px-4 py-10">
-      <div className="absolute right-4 top-4">
+    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10">
+      <DotSpotlight />
+      <div className="absolute right-4 top-4 z-10">
         <ThemeToggle compact />
       </div>
 
-      <div className="w-full max-w-[368px]">
+      <div className="relative z-10 w-full max-w-[368px]">
         <div
           className={cn(
             'card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal',
@@ -59,12 +62,8 @@ export function LoginView() {
           )}
           onAnimationEnd={() => setNudging(false)}
         >
-          <div className="flex items-baseline justify-between">
-            <p className="flex items-center gap-1 font-mono text-[16px] font-semibold tracking-[-0.02em] text-ink">
-              <span>lab</span>
-              <span className="font-normal text-muted">/</span>
-              <span>todo</span>
-            </p>
+          <div className="flex items-center justify-between">
+            <BrandWordmark size="lg" />
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">private</span>
           </div>
 

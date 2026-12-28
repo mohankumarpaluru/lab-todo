@@ -11,7 +11,9 @@ import {
   type ShutdownReceiptData,
 } from '@/lib/workspace/focus-rhythm'
 import { cn } from '@/lib/utils'
+import { BrandWordmark } from './brand-mark'
 import { Kbd } from './ui/bits'
+import { RollNumber } from './ui/roll-number'
 import { useScrollLock } from './ui/dialog'
 import { useWorkspace } from './workspace-provider'
 
@@ -397,10 +399,10 @@ export function ShutdownRitualModal({ open, onClose }: { open: boolean; onClose:
             {/* Step 03: Perforated Thermal Receipt */}
             {step === 2 ? (
               <div className="flex flex-col items-center gap-5 pt-2">
-                <div className="ticket-perforated-both w-full max-w-[390px] border-x border-line-strong bg-surface px-6 py-6 font-mono text-ink shadow-modal">
+                <div className="ticket-perforated-both animate-receipt-feed w-full max-w-[390px] border-x border-line-strong bg-surface px-6 py-6 font-mono text-ink shadow-modal">
                   <div className="flex items-start justify-between">
                     <div>
-                      <div className="text-[12px] font-semibold tracking-tight">lab / todo</div>
+                      <BrandWordmark size="sm" />
                       <div className="text-[10px] uppercase tracking-[0.16em] text-dim">Daily Closeout Receipt</div>
                     </div>
                     <div className="text-right text-[11px] tabular-nums text-muted">
@@ -415,19 +417,19 @@ export function ShutdownRitualModal({ open, onClose }: { open: boolean; onClose:
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-dim">Done</div>
                       <div className="mt-0.5 text-[18px] font-semibold text-ink">
-                        {receiptData.completedTasks.length}
+                        <RollNumber value={receiptData.completedTasks.length} />
                       </div>
                     </div>
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-dim">Focus</div>
                       <div className="mt-0.5 text-[18px] font-semibold text-accent">
-                        {formatDuration(receiptData.totalFocusSeconds)}
+                        <RollNumber value={formatDuration(receiptData.totalFocusSeconds)} />
                       </div>
                     </div>
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-dim">Pomos</div>
                       <div className="mt-0.5 text-[18px] font-semibold text-ink">
-                        {receiptData.completedPomodoros}
+                        <RollNumber value={receiptData.completedPomodoros} />
                       </div>
                     </div>
                   </div>
@@ -469,14 +471,17 @@ export function ShutdownRitualModal({ open, onClose }: { open: boolean; onClose:
                   <div className="flex flex-col items-center gap-1.5">
                     <div className="flex h-7 items-stretch gap-[2px]" aria-hidden="true">
                       {BARCODE_WIDTHS.map((w, idx) => (
-                        <span
+                        <motion.span
                           key={idx}
-                          className="bg-ink"
-                          style={{ width: w, opacity: idx % 3 === 0 ? 0.9 : 0.65 }}
+                          initial={{ opacity: 0, scaleY: 0.4 }}
+                          animate={{ opacity: idx % 3 === 0 ? 0.9 : 0.65, scaleY: 1 }}
+                          transition={{ duration: 0.22, delay: 0.24 + idx * 0.012, ease: [0.22, 1, 0.36, 1] }}
+                          className="origin-top bg-ink"
+                          style={{ width: w }}
                         />
                       ))}
                     </div>
-                    <span className="text-[10px] tracking-[0.2em] text-dim">{receiptData.receiptCode}</span>
+                    <span className="font-mono-display text-[10px] tracking-[0.2em] text-dim">{receiptData.receiptCode}</span>
                   </div>
                 </div>
 

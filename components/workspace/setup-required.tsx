@@ -1,6 +1,7 @@
 'use client'
 
 import type { WorkspaceStatus } from '@/lib/workspace/repository'
+import { BrandWordmark } from './brand-mark'
 import { ThemeToggle } from './theme-toggle'
 
 /** Shown in production when required server environment variables are missing. */
@@ -15,11 +16,7 @@ export function SetupRequired({ status }: { status: WorkspaceStatus }) {
 
       <div className="w-full max-w-[440px]">
         <div className="card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal">
-          <p className="flex items-center gap-1.5 font-mono text-title font-medium tracking-[-0.02em] text-ink">
-            <span>lab</span>
-            <span className="text-muted">/</span>
-            <span>todo</span>
-          </p>
+          <BrandWordmark size="lg" />
           <h1 className="mt-5 text-title font-semibold text-ink text-balance">Workspace setup required</h1>
           <p className="mt-1.5 text-ui leading-relaxed text-muted text-pretty">
             This deployment is not connected to its private GitHub data repository yet. Add these environment
