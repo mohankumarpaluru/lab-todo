@@ -4,6 +4,7 @@ import { useId, useRef, useState, type FormEvent } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { WorkspaceError } from '@/lib/workspace/errors'
 import { cn } from '@/lib/utils'
+import { BrandWordmark } from './brand-mark'
 import { ThemeToggle } from './theme-toggle'
 import { Button } from './ui/button'
 import { Field } from './ui/bits'
@@ -61,12 +62,8 @@ export function LoginView() {
           )}
           onAnimationEnd={() => setNudging(false)}
         >
-          <div className="flex items-baseline justify-between">
-            <p className="flex items-center gap-1 font-mono text-[16px] font-semibold tracking-[-0.02em] text-ink">
-              <span>lab</span>
-              <span className="font-normal text-muted">/</span>
-              <span>todo</span>
-            </p>
+          <div className="flex items-center justify-between">
+            <BrandWordmark size="lg" />
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">private</span>
           </div>
 

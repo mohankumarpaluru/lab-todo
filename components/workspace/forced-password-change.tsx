@@ -3,6 +3,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { LoaderCircle, LogOut } from 'lucide-react'
 import { WorkspaceError } from '@/lib/workspace/errors'
+import { BrandWordmark } from './brand-mark'
 import { ThemeToggle } from './theme-toggle'
 import { Button } from './ui/button'
 import { Field } from './ui/bits'
@@ -49,12 +50,8 @@ export function ForcedPasswordChange() {
 
       <div className="w-full max-w-[392px]">
         <div className="card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal">
-          <div className="flex items-baseline justify-between">
-            <p className="flex items-center gap-1 font-mono text-[16px] font-semibold tracking-[-0.02em] text-ink">
-              <span>lab</span>
-              <span className="font-normal text-muted">/</span>
-              <span>todo</span>
-            </p>
+          <div className="flex items-center justify-between">
+            <BrandWordmark size="lg" />
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">required</span>
           </div>
 

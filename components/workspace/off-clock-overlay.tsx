@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { MoonStar, Sun } from 'lucide-react'
 import { formatDuration } from '@/lib/workspace/dates'
 import type { ShutdownReceiptData } from '@/lib/workspace/focus-rhythm'
+import { BrandWordmark } from './brand-mark'
 import { DotSpotlight } from './ui/dot-spotlight'
 
 interface OffClockOverlayProps {
@@ -42,7 +43,7 @@ export function OffClockOverlay({ open, receipt, tomorrowIntent, onDismiss }: Of
             </div>
 
             <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-dim">
-              {receipt ? `${receipt.dateIso} · ${receipt.closedAtTime} · ${receipt.receiptCode}` : 'lab / todo'}
+              {receipt ? `${receipt.dateIso} · ${receipt.closedAtTime} · ${receipt.receiptCode}` : <BrandWordmark size="sm" className="normal-case tracking-[-0.02em]" />}
             </div>
 
             <h2 className="mt-2.5 text-[24px] font-semibold tracking-tight text-ink text-balance">

@@ -11,6 +11,7 @@ import {
   type ShutdownReceiptData,
 } from '@/lib/workspace/focus-rhythm'
 import { cn } from '@/lib/utils'
+import { BrandWordmark } from './brand-mark'
 import { Kbd } from './ui/bits'
 import { RollNumber } from './ui/roll-number'
 import { useScrollLock } from './ui/dialog'
@@ -401,7 +402,7 @@ export function ShutdownRitualModal({ open, onClose }: { open: boolean; onClose:
                 <div className="ticket-perforated-both animate-receipt-feed w-full max-w-[390px] border-x border-line-strong bg-surface px-6 py-6 font-mono text-ink shadow-modal">
                   <div className="flex items-start justify-between">
                     <div>
-                      <div className="text-[12px] font-semibold tracking-tight">lab / todo</div>
+                      <BrandWordmark size="sm" />
                       <div className="text-[10px] uppercase tracking-[0.16em] text-dim">Daily Closeout Receipt</div>
                     </div>
                     <div className="text-right text-[11px] tabular-nums text-muted">

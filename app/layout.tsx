@@ -35,7 +35,12 @@ export const metadata: Metadata = {
   applicationName: 'lab / todo',
   robots: { index: false, follow: false },
   icons: {
-    icon: [{ url: '/todo/icon.svg', type: 'image/svg+xml' }],
+    icon: [
+      { url: '/todo/icon.svg', type: 'image/svg+xml' },
+      { url: '/todo/icon-dark-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: dark)' },
+      { url: '/todo/icon-light-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: light)' },
+    ],
+    apple: [{ url: '/todo/apple-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 }
 

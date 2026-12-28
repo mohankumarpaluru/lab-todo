@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { ChangePasswordModal } from './change-password-modal'
 import { FilterButton } from './filters'
 import { useFocus } from './focus/focus-provider'
+import { BrandWordmark } from './brand-mark'
 import { ThemeToggle } from './theme-toggle'
 import { IconButton } from './ui/button'
 import { Initials, Kbd } from './ui/bits'
@@ -89,11 +90,9 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         <Link
           href="/"
           aria-label="lab / todo — all boards"
-          className="lab-press inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 font-mono text-[14px] font-semibold tracking-[-0.02em] text-ink transition-colors hover:bg-raised"
+          className="lab-press inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-[6px] px-1.5 transition-colors hover:bg-raised"
         >
-          <span>lab</span>
-          <span className="font-normal text-muted">/</span>
-          <span>todo</span>
+          <BrandWordmark size="md" />
         </Link>
 
         {onBoard ? (
