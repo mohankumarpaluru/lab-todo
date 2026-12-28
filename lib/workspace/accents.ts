@@ -42,6 +42,6 @@ export function columnStatusDotClass(column: Pick<Column, 'title' | 'isDone'>): 
   if (column.isDone) return 'bg-status-done'
   const title = column.title.trim().toLowerCase()
   if (title.includes('progress') || title.includes('doing') || title.includes('review')) return 'bg-status-blue'
-  if (title.includes('todo') || title.includes('to do') || title.includes('next')) return 'bg-status-amber'
+  if (title.includes('todo') || title.includes('to do') || title.includes('next')) return 'bg-status-todo'
   return 'bg-status-slate'
 }

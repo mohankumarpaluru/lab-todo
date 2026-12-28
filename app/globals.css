@@ -30,6 +30,7 @@
   --color-priority-medium: var(--priority-medium);
   --color-priority-low: var(--priority-low);
   --color-status-slate: var(--status-slate);
+  --color-status-todo: var(--col-dot-todo);
   --color-status-amber: var(--status-amber);
   --color-status-blue: var(--status-blue);
   --color-status-done: var(--status-done);
@@ -80,12 +81,12 @@
   --border-strong: #c2c0b5;
   --text-primary: #161614;
   --text-muted: #5c5c55;
-  --text-dim: #7c7c74;
-  --accent: #c84314;
-  --accent-rgb: 200 67 20;
+  --text-dim: #66665f;
+  --accent: #b23a10;
+  --accent-rgb: 178 58 16;
   --accent-soft-alpha: 0.095;
-  --accent-soft: rgba(200, 67, 20, 0.095);
-  --accent-bg: rgba(200, 67, 20, 0.095);
+  --accent-soft: rgba(178, 58, 16, 0.095);
+  --accent-bg: rgba(178, 58, 16, 0.095);
   --text-on-accent: #ffffff;
   --danger: #c0302e;
   --text-on-danger: #ffffff;
@@ -108,45 +109,45 @@
   --well-inset: inset 0 1px 2px rgba(22, 22, 20, 0.07);
   --shadow-elevated: 0 14px 36px -10px rgba(22, 22, 20, 0.16), 0 2px 8px -2px rgba(22, 22, 20, 0.06);
   --shadow-dock: 0 18px 40px -12px rgba(22, 22, 20, 0.22), 0 2px 8px rgba(22, 22, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  --drag-shadow: 0 20px 40px -12px rgba(22, 22, 20, 0.26), 0 0 0 1px rgba(200, 67, 20, 0.36);
+  --drag-shadow: 0 20px 40px -12px rgba(22, 22, 20, 0.26), 0 0 0 1px rgba(178, 58, 16, 0.36);
 
-  /* Semantic priority & column dots */
-  --prio-high: #bc3a38;
-  --prio-medium: #9a640e;
-  --prio-low: #53606e;
+  /* Semantic priority & column dots (Todo is neutral gray so amber only means medium priority) */
+  --prio-high: #c0302e;
+  --prio-medium: #946200;
+  --prio-low: #5a6776;
   --priority-high: var(--prio-high);
   --priority-medium: var(--prio-medium);
   --priority-low: var(--prio-low);
-  --col-dot-backlog: #7b838c;
-  --col-dot-todo: #b87914;
-  --col-dot-progress: #2b5fc2;
-  --col-dot-done: #23764b;
+  --col-dot-backlog: #5a6776;
+  --col-dot-todo: #66665f;
+  --col-dot-progress: #2f62c4;
+  --col-dot-done: #2e7d52;
   --status-slate: var(--col-dot-backlog);
   --status-amber: var(--col-dot-todo);
   --status-blue: var(--col-dot-progress);
   --status-done: var(--col-dot-done);
 
   /* 6 curated board swatches */
-  --swatch-terracotta: #c84314;
-  --swatch-terracotta-rgb: 200 67 20;
-  --swatch-cobalt: #2859b8;
-  --swatch-cobalt-rgb: 40 89 184;
-  --swatch-sage: #24724a;
-  --swatch-sage-rgb: 36 114 74;
-  --swatch-ochre: #9c6610;
-  --swatch-ochre-rgb: 156 102 16;
-  --swatch-plum: #734299;
-  --swatch-plum-rgb: 115 66 153;
-  --swatch-slate: #4b5563;
-  --swatch-slate-rgb: 75 85 99;
+  --swatch-terracotta: #b84318;
+  --swatch-terracotta-rgb: 184 67 24;
+  --swatch-cobalt: #2f62c4;
+  --swatch-cobalt-rgb: 47 98 196;
+  --swatch-sage: #2e7d52;
+  --swatch-sage-rgb: 46 125 82;
+  --swatch-ochre: #946200;
+  --swatch-ochre-rgb: 148 98 0;
+  --swatch-plum: #7e4fae;
+  --swatch-plum-rgb: 126 79 174;
+  --swatch-slate: #5a6776;
+  --swatch-slate-rgb: 90 103 118;
 
   /* Ambient top washes */
-  --wash-terracotta: rgba(200, 67, 20, 0.048);
-  --wash-cobalt: rgba(40, 89, 184, 0.046);
-  --wash-sage: rgba(36, 114, 74, 0.042);
-  --wash-ochre: rgba(156, 102, 16, 0.04);
-  --wash-plum: rgba(115, 66, 153, 0.045);
-  --wash-slate: rgba(75, 85, 99, 0.038);
+  --wash-terracotta: rgba(184, 67, 24, 0.048);
+  --wash-cobalt: rgba(47, 98, 196, 0.046);
+  --wash-sage: rgba(46, 125, 82, 0.042);
+  --wash-ochre: rgba(148, 98, 0, 0.04);
+  --wash-plum: rgba(126, 79, 174, 0.045);
+  --wash-slate: rgba(90, 103, 118, 0.038);
 
   /* Tag tones (Light) */
   --tag-blue-fg: #204a99;
@@ -182,7 +183,7 @@
   --border-strong: #3a3a35;
   --text-primary: #efefeb;
   --text-muted: #96968e;
-  --text-dim: #6c6c65;
+  --text-dim: #85857d;
   --accent: #f0784b;
   --accent-rgb: 240 120 75;
   --accent-soft-alpha: 0.13;
@@ -220,7 +221,7 @@
   --priority-medium: var(--prio-medium);
   --priority-low: var(--prio-low);
   --col-dot-backlog: #7f8790;
-  --col-dot-todo: #e0a44b;
+  --col-dot-todo: #96968e;
   --col-dot-progress: #6b9df2;
   --col-dot-done: #58b884;
   --status-slate: var(--col-dot-backlog);
