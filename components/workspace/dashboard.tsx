@@ -24,12 +24,11 @@ function accessLabelFor(board: BoardSummary, sessionId: string | undefined): str
   if (board.ownerId === sessionId) return BOARD_ACCESS_LABEL.owner
   const share = board.shares.find((item) => item.userId === sessionId)
   if (share) return share.role === 'editor' ? BOARD_ACCESS_LABEL.editor : BOARD_ACCESS_LABEL.viewer
-  return 'Board member'
+  return 'Member'
 }
 
 interface BoardTileProps {
   board: BoardSummary
-  /** Quiet mono board code derived from the board's creation order (BRD-01, BRD-02…). */
   code: string
   accessLabel: string
   canManage: boolean
@@ -40,7 +39,17 @@ interface BoardTileProps {
   onExport: (format: ExportFormat) => void
 }
 
-function BoardTile({ board, code, accessLabel, canManage, onOpen, onRename, onShare, onDelete, onExport }: BoardTileProps) {
+function BoardTile({
+  board,
+  code,
+  accessLabel,
+  canManage,
+  onOpen,
+  onRename,
+  onShare,
+  onDelete,
+  onExport,
+}: BoardTileProps) {
   const percent = board.totalCount > 0 ? Math.round((board.doneCount / board.totalCount) * 100) : 0
   const accent = resolveAccent(board.accent)
   const focusSeconds = board.focusSeconds ?? 0
@@ -74,7 +83,7 @@ function BoardTile({ board, code, accessLabel, canManage, onOpen, onRename, onSh
     <li
       data-accent={accent}
       onPointerMove={handlePointerMove}
-      className="card-specular group relative overflow-hidden rounded-card border border-line bg-surface transition-[border-color,transform] duration-[140ms] hover:-translate-y-px hover:border-line-strong"
+      className="lab-surface-card group relative flex flex-col justify-between overflow-hidden rounded-[8px] border border-line bg-surface hover:border-muted/50"
     >
       <span
         aria-hidden="true"
@@ -83,44 +92,50 @@ function BoardTile({ board, code, accessLabel, canManage, onOpen, onRename, onSh
       <button
         type="button"
         onClick={onOpen}
-        className="relative z-[1] flex h-full w-full flex-col gap-3 px-4 pb-4 pt-3.5 text-left sm:px-5 sm:pb-5 sm:pt-4"
+        className="relative z-[1] flex h-full w-full flex-col gap-3 px-4 pb-4 pt-3 text-left"
       >
-        <span className="flex min-w-0 items-start gap-2 pr-8">
-          <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="flex items-center gap-1.5 font-mono text-meta tabular-nums text-muted">
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
-              {code}
-            </span>
-            <span className="block min-w-0 text-title font-medium leading-6 text-ink text-balance">{board.title}</span>
+        <span className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-dim">
+          <span>{code}</span>
+          <span className="pr-7 tabular-nums transition-opacity duration-[120ms] md:pr-0 md:group-hover:opacity-0 md:group-focus-within:opacity-0">
+            {percent}%
           </span>
         </span>
-        <span className="flex flex-col gap-1.5">
-          <span className="flex items-center gap-2">
-            <span className="inline-flex h-5 items-center rounded-full border border-line px-2 text-meta font-medium text-muted">
-              {accessLabel}
-            </span>
-            <span className="font-mono text-meta font-medium tabular-nums text-ink">{percent}% done</span>
+
+        <span className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
+          <span className="truncate text-[15px] font-semibold leading-snug tracking-tight text-ink">
+            {board.title}
           </span>
-          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-meta tabular-nums text-muted">
+        </span>
+
+        <span className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5">
+          <span className="inline-flex h-5 items-center rounded-[5px] border border-line bg-recessed px-1.5 font-mono text-[11px] font-medium text-muted">
+            {accessLabel}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-muted">
             <span>{board.openCount} open</span>
-            <span aria-hidden="true">·</span>
+            <span aria-hidden="true" className="text-dim">
+              ·
+            </span>
             <span className="inline-flex items-center gap-1" title="Total focus time logged on this board">
-              <Timer className="size-3" aria-hidden="true" />
+              <Timer className="size-3 text-dim" aria-hidden="true" />
               {formatDuration(focusSeconds)}
             </span>
-            <span aria-hidden="true">·</span>
-            <span>Updated {formatRelative(board.updatedAt)}</span>
+            <span aria-hidden="true" className="text-dim">
+              ·
+            </span>
+            <span className="text-dim">{formatRelative(board.updatedAt)}</span>
           </span>
         </span>
       </button>
 
-      <div className="absolute right-2 top-2 opacity-100 transition-opacity duration-[120ms] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+      <div className="absolute right-2 top-2 z-[2] opacity-100 transition-opacity duration-[120ms] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
         <Menu
           align="end"
           label={`Actions for ${board.title}`}
           minWidth={196}
           renderTrigger={(props) => (
-            <IconButton {...props} label={`Actions for ${board.title}`}>
+            <IconButton {...props} size="sm" label={`Actions for ${board.title}`}>
               <MoreHorizontal className="size-4" aria-hidden="true" />
             </IconButton>
           )}
@@ -139,16 +154,7 @@ function BoardTile({ board, code, accessLabel, canManage, onOpen, onRename, onSh
 }
 
 export function Dashboard() {
-  const {
-    boards,
-    navigate,
-    session,
-    permissions,
-    createBoard,
-    renameBoard,
-    deleteBoard,
-    pushToast,
-  } = useWorkspace()
+  const { boards, navigate, session, permissions, createBoard, renameBoard, deleteBoard, pushToast } = useWorkspace()
   const [newOpen, setNewOpen] = useState(false)
   const [renameId, setRenameId] = useState<string | null>(null)
   const [shareId, setShareId] = useState<string | null>(null)
@@ -181,25 +187,29 @@ export function Dashboard() {
   }
 
   const totalOpen = boards.reduce((sum, item) => sum + item.openCount, 0)
+  const totalFocusSeconds = boards.reduce((sum, item) => sum + (item.focusSeconds ?? 0), 0)
 
-  // Codes follow creation order so a board keeps its code as activity reorders the list.
   const boardCodes = useMemo(() => {
     const ordered = [...boards].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
     return new Map(ordered.map((board, index) => [board.id, `BRD-${String(index + 1).padStart(2, '0')}`]))
   }, [boards])
 
   return (
-    <main className="scroll-thin h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[1080px] px-4 pb-24 pt-7 sm:px-6 sm:pt-10">
-        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+    <div className="scroll-thin h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-[1120px] px-4 pb-28 pt-7 sm:px-6 sm:pt-10">
+        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 border-b border-line pb-5">
           <div className="flex flex-col gap-1">
-            <h1 className="text-display font-semibold tracking-[-0.015em] text-ink">Boards</h1>
+            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-dim">
+              Workspace Index
+            </span>
+            <h1 className="text-display font-semibold tracking-[-0.02em] text-ink">Boards</h1>
             <p className="font-mono text-meta tabular-nums text-muted">
               {boards.length} {boards.length === 1 ? 'board' : 'boards'} · {totalOpen} open
+              {totalFocusSeconds > 0 ? ` · ${formatDuration(totalFocusSeconds)} focused` : ''}
             </p>
           </div>
           {permissions.canCreateBoard ? (
-            <Button variant="primary" onClick={() => setNewOpen(true)}>
+            <Button variant="primary" onClick={() => setNewOpen(true)} className="lab-press">
               <Plus className="size-4" aria-hidden="true" />
               New board
             </Button>
@@ -208,7 +218,7 @@ export function Dashboard() {
 
         {boards.length === 0 ? (
           <EmptyState
-            className="py-16"
+            className="py-20"
             message="No boards yet."
             action={
               permissions.canCreateBoard ? (
@@ -219,7 +229,7 @@ export function Dashboard() {
             }
           />
         ) : (
-          <ul className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {boards.map((item) => (
               <BoardTile
                 key={item.id}
@@ -260,7 +270,11 @@ export function Dashboard() {
       />
 
       <ShareModal
-        board={shareTarget ? { id: shareTarget.id, title: shareTarget.title, ownerId: shareTarget.ownerId, shares: shareTarget.shares } : null}
+        board={
+          shareTarget
+            ? { id: shareTarget.id, title: shareTarget.title, ownerId: shareTarget.ownerId, shares: shareTarget.shares }
+            : null
+        }
         onClose={() => setShareId(null)}
       />
 
@@ -277,6 +291,6 @@ export function Dashboard() {
         confirmLabel="Delete board"
         busy={deleting}
       />
-    </main>
+    </div>
   )
 }

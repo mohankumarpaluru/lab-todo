@@ -88,6 +88,10 @@ interface KanbanColumnProps {
   canManageBoard: boolean
   activeId: string | null
   dropSlot: number | null
+  selectedCursorTaskId: string | null
+  activeSpotlightTag: string | null
+  onHoverTag: (tag: string | null) => void
+  onClickTag: (tag: string) => void
   shouldIgnoreClick: () => boolean
   registerListRef: (columnId: string, element: HTMLDivElement | null) => void
   registerColumnRef: (columnId: string, element: HTMLElement | null) => void
@@ -107,6 +111,10 @@ export function KanbanColumn({
   canManageBoard,
   activeId,
   dropSlot,
+  selectedCursorTaskId,
+  activeSpotlightTag,
+  onHoverTag,
+  onClickTag,
   shouldIgnoreClick,
   registerListRef,
   registerColumnRef,
@@ -185,9 +193,14 @@ export function KanbanColumn({
     <section
       ref={setSectionElement}
       aria-label={column.title}
-      className="flex h-full w-[calc(100vw-52px)] max-w-[330px] shrink-0 snap-start flex-col md:w-auto md:min-w-[252px] md:max-w-[380px] md:flex-[1_1_292px]"
+      className="flex h-auto w-[calc(100vw-52px)] max-w-[330px] shrink-0 snap-start flex-col md:h-full md:w-auto md:min-w-[238px] md:max-w-[380px] md:flex-[1_1_276px]"
     >
-      <header className="flex h-10 shrink-0 items-center gap-1.5 pl-1 pr-0.5">
+      <header
+        className={cn(
+          'shrink-0 items-center gap-1.5 pl-1 pr-0.5 md:flex md:h-10',
+          renaming || canEdit || canManageBoard ? 'flex h-9' : 'hidden',
+        )}
+      >
         {renaming ? (
           <input
             ref={renameRef}
@@ -210,14 +223,14 @@ export function KanbanColumn({
           />
         ) : (
           <>
-            <h2 className="flex min-w-0 items-center gap-1.5 text-ui font-semibold leading-5 tracking-[0.01em] text-ink">
+            <h2 className="hidden min-w-0 items-center gap-1.5 text-ui font-semibold leading-5 tracking-[0.01em] text-ink md:flex">
               <span
                 aria-hidden="true"
                 className={cn('size-1.5 shrink-0 rounded-full', columnStatusDotClass(column))}
               />
               <span className="truncate">{column.title}</span>
             </h2>
-            <span className="shrink-0 font-mono text-meta tabular-nums text-muted">{tasks.length}</span>
+            <span className="hidden shrink-0 font-mono text-meta tabular-nums text-muted md:inline">{tasks.length}</span>
             <span className="ml-auto flex shrink-0 items-center">
               {canEdit ? (
                 <IconButton size="sm" label={`Add task to ${column.title}`} onClick={() => onAddingChange(true)}>
@@ -269,7 +282,7 @@ export function KanbanColumn({
 
       <div
         ref={setListElement}
-        className="scroll-thin relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-10"
+        className="scroll-thin relative flex min-h-0 flex-1 flex-col gap-2 pb-28 md:overflow-y-auto md:overscroll-contain"
       >
         <AnimatePresence initial={false}>
           {adding && canEdit ? (
@@ -291,22 +304,30 @@ export function KanbanColumn({
 
         <SortableContext items={tasks.map((task) => task.id)} strategy={verticalListSortingStrategy}>
           <ul className="flex flex-col gap-2">
-            {tasks.map((task) => (
-              <Fragment key={task.id}>
-                {slotBeforeId === task.id ? (
-                  <li aria-hidden="true" className="pointer-events-none list-none">
-                    <span className="block h-[2px] rounded-full bg-accent" />
-                  </li>
-                ) : null}
-                <SortableTaskCard
-                  task={task}
-                  canEdit={canEdit}
-                  onOpen={onOpenTask}
-                  onToggleComplete={onToggleComplete}
-                  shouldIgnoreClick={shouldIgnoreClick}
-                />
-              </Fragment>
-            ))}
+            {tasks.map((task) => {
+              const isDimmed = activeSpotlightTag !== null && !task.tags.includes(activeSpotlightTag)
+              return (
+                <Fragment key={task.id}>
+                  {slotBeforeId === task.id ? (
+                    <li aria-hidden="true" className="pointer-events-none list-none">
+                      <span className="block h-[2px] rounded-full bg-accent" />
+                    </li>
+                  ) : null}
+                  <SortableTaskCard
+                    task={task}
+                    canEdit={canEdit}
+                    isFocused={selectedCursorTaskId === task.id}
+                    isDimmed={isDimmed}
+                    activeSpotlightTag={activeSpotlightTag}
+                    onHoverTag={onHoverTag}
+                    onClickTag={onClickTag}
+                    onOpen={onOpenTask}
+                    onToggleComplete={onToggleComplete}
+                    shouldIgnoreClick={shouldIgnoreClick}
+                  />
+                </Fragment>
+              )
+            })}
             {slotBeforeId === 'end' ? (
               <li aria-hidden="true" className="pointer-events-none list-none">
                 <span className="block h-[2px] rounded-full bg-accent" />

@@ -2,7 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Minimize2, Pause, Play, RotateCcw, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import {
+  AudioLines,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  SkipForward,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import { accentDotClass } from '@/lib/workspace/accents'
 import { toggleChecklistItem } from '@/lib/workspace/checklist'
 import { formatDueDate } from '@/lib/workspace/dates'
@@ -17,6 +26,7 @@ import { useWorkspace } from '../workspace-provider'
 import { FOCUS_PRESETS, useFocus, type FocusMode } from './focus-provider'
 import { Odometer } from './odometer'
 import { Scratchpad } from './scratchpad'
+import { SoundMixerPanel } from './sound-mixer-panel'
 
 const DIAL_TICKS = Array.from({ length: 60 }, (_, index) => index)
 
@@ -29,12 +39,11 @@ function FocusDial({ progress }: { progress: number }) {
       <defs>
         <radialGradient id="focus-dial-face" cx="50%" cy="36%" r="72%">
           <stop offset="0%" stopColor="var(--bg-surface)" />
-          <stop offset="68%" stopColor="var(--bg-surface)" />
+          <stop offset="72%" stopColor="var(--bg-recessed)" />
           <stop offset="100%" stopColor="var(--bg-raised)" />
         </radialGradient>
       </defs>
-      {/* Recessed instrument face: a crisp 1px rim just inside the tick ring. */}
-      <circle cx="120" cy="120" r="92" fill="url(#focus-dial-face)" stroke="var(--border)" strokeWidth="1" />
+      <circle cx="120" cy="120" r="92" fill="url(#focus-dial-face)" stroke="var(--border-strong)" strokeWidth="1" />
       <circle cx="120" cy="120" r="90.5" fill="none" stroke="var(--bg-raised)" strokeWidth="1" />
       {DIAL_TICKS.map((tick) => {
         const major = tick % 5 === 0
@@ -91,10 +100,10 @@ function PresetButton({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'inline-flex h-8 items-center rounded-full border px-3 text-ui font-medium transition-colors duration-[120ms]',
+        'lab-press inline-flex h-8 items-center rounded-full border px-3 text-ui font-medium transition-colors duration-[120ms]',
         active
           ? 'border-accent bg-accent-soft text-ink'
-          : 'border-line text-muted hover:border-line-strong hover:text-ink',
+          : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink',
       )}
     >
       {children}
@@ -109,8 +118,9 @@ export function FocusStage() {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [panel, setPanel] = useState<'tasks' | 'scratchpad'>('tasks')
+  const [mixerOpen, setMixerOpen] = useState(false)
+  const mixerRef = useRef<HTMLDivElement>(null)
   const [descriptionOverride, setDescriptionOverride] = useState<string | null>(null)
-  /** Mirrors descriptionOverride synchronously so rapid checkbox clicks never toggle a stale copy. */
   const descriptionOverrideRef = useRef<string | null>(null)
   const draftRef = useRef('')
   const focusRef = useRef(focus)
@@ -129,7 +139,6 @@ export function FocusStage() {
       null
     : null
 
-  // Switching attachment closes any in-progress description edit.
   useEffect(() => {
     setEditing(false)
     draftRef.current = ''
@@ -140,7 +149,6 @@ export function FocusStage() {
 
   const description = attachedTask ? (descriptionOverride ?? attachedTask.description) : ''
 
-  // Drop the local override once the board's copy catches up.
   useEffect(() => {
     if (descriptionOverride !== null && attachedTask && attachedTask.description === descriptionOverride) {
       descriptionOverrideRef.current = null
@@ -149,7 +157,21 @@ export function FocusStage() {
   }, [attachedTask, descriptionOverride])
 
   useEffect(() => {
-    if (!open) return
+    if (!mixerOpen) return
+    function onOutside(event: MouseEvent) {
+      if (mixerRef.current && !mixerRef.current.contains(event.target as Node)) {
+        setMixerOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [mixerOpen])
+
+  useEffect(() => {
+    if (!open) {
+      setMixerOpen(false)
+      return
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const typing =
@@ -160,6 +182,11 @@ export function FocusStage() {
           target.isContentEditable)
       const current = focusRef.current
       if (event.key === 'Escape') {
+        if (mixerOpen) {
+          event.preventDefault()
+          setMixerOpen(false)
+          return
+        }
         if (document.querySelector('[data-floating-menu]') || document.querySelector('[data-floating-popover]')) return
         event.preventDefault()
         current.closeStage()
@@ -179,7 +206,7 @@ export function FocusStage() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open])
+  }, [open, mixerOpen])
 
   function startEditing() {
     setDraft(description)
@@ -251,12 +278,13 @@ export function FocusStage() {
   const phaseLabel = isPomodoro ? (state.phase === 'focus' ? 'Focus' : 'Break') : 'Stopwatch'
   const accent = attachment?.accent ?? 'terracotta'
   const attachable = today?.attachable ?? []
-  // The attachment carries the server-resolved edit right for its own board, which
-  // also covers tasks opened from Today where no board is currently loaded.
   const editable = Boolean(attachment?.editable)
   const canPromote = Boolean(
     editable || permissions.canEditTasks || today?.boards.some((candidate) => candidate.editable),
   )
+  const synthActive =
+    focus.audioEnabled &&
+    (focus.soundMixer.brownNoise > 0.01 || focus.soundMixer.softRain > 0.01 || focus.soundMixer.deepHum > 0.01)
 
   return (
     <AnimatePresence>
@@ -265,26 +293,22 @@ export function FocusStage() {
           key="focus-stage"
           role="dialog"
           aria-modal="true"
-          aria-label="Focus stage"
+          aria-label="Tunnel Vision Focus Stage"
           data-accent={accent}
           initial={{ opacity: 0, scale: 0.985 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.99, transition: { duration: 0.14 } }}
           transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
-          className="scroll-thin fixed inset-0 z-[85] flex flex-col overflow-y-auto bg-canvas text-ink outline-none"
+          className="scroll-thin fixed inset-0 z-[85] flex flex-col overflow-y-auto text-ink outline-none backdrop-blur-md"
           style={{
+            backgroundColor: 'var(--focus-stage-bg)',
             backgroundImage:
-              'radial-gradient(52% 360px at 34% 0%, rgb(var(--accent-rgb) / var(--wash-alpha)), transparent 72%)',
+              'radial-gradient(52% 360px at 34% 0%, var(--ambient-wash, var(--wash-terracotta)), transparent 72%)',
             backgroundRepeat: 'no-repeat',
           }}
         >
-          <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pb-2 pt-5 sm:px-8">
-            <p className="flex items-center gap-1.5 font-mono text-ui font-medium tracking-[-0.02em] text-ink">
-              <span>lab</span>
-              <span className="text-muted">/</span>
-              <span className="text-muted">focus</span>
-            </p>
-            <div className="flex items-center gap-1.5">
+          <header className="relative z-20 flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-line px-4 sm:px-8">
+            <div className="flex items-center gap-3">
               <Segmented
                 size="sm"
                 ariaLabel="Focus timer mode"
@@ -295,62 +319,110 @@ export function FocusStage() {
                   { value: 'stopwatch', label: 'Stopwatch' },
                 ]}
               />
+              <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-dim sm:inline">
+                Tunnel Vision
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {/* TE-SYNTH / 03 Soundscapes mixer toggle */}
+              <div className="relative" ref={mixerRef}>
+                <button
+                  type="button"
+                  onClick={() => setMixerOpen((prev) => !prev)}
+                  aria-expanded={mixerOpen}
+                  aria-label="Toggle TE-SYNTH soundscapes mixer"
+                  className={cn(
+                    'lab-press inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 font-mono text-[11px] font-medium transition-colors',
+                    synthActive || mixerOpen
+                      ? 'border-accent/60 bg-accent-soft text-ink'
+                      : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink',
+                  )}
+                >
+                  <AudioLines className={cn('size-3.5', synthActive && 'text-accent')} aria-hidden="true" />
+                  <span className="hidden sm:inline">TE-SYNTH</span>
+                </button>
+                <AnimatePresence>
+                  {mixerOpen ? (
+                    <div className="absolute right-0 top-full z-40 mt-2">
+                      <SoundMixerPanel
+                        mixer={focus.soundMixer}
+                        soundEnabled={focus.audioEnabled}
+                        onChangeMixer={focus.setSoundMixer}
+                        onResetMute={focus.resetSoundMixer}
+                      />
+                    </div>
+                  ) : null}
+                </AnimatePresence>
+              </div>
+
               <button
                 type="button"
                 onClick={() => focus.setAudioEnabled(!focus.audioEnabled)}
                 aria-pressed={focus.audioEnabled}
                 aria-label={focus.audioEnabled ? 'Audio on. Mute sounds' : 'Audio off. Unmute sounds'}
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-surface px-2.5 text-ui font-medium transition-colors duration-[120ms] hover:border-line-strong',
+                  'lab-press inline-flex size-8 items-center justify-center rounded-[8px] border border-line bg-surface transition-colors duration-[120ms] hover:border-line-strong',
                   focus.audioEnabled ? 'text-ink' : 'text-muted',
                 )}
               >
-                {focus.audioEnabled ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />}
-                <span className="hidden sm:inline">{focus.audioEnabled ? 'Audio on' : 'Audio off'}</span>
+                {focus.audioEnabled ? (
+                  <Volume2 className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="size-3.5" aria-hidden="true" />
+                )}
               </button>
+
               <Button variant="ghost" size="sm" onClick={focus.endSession}>
                 End focus
               </Button>
-              <IconButton label="Collapse focus stage (Esc)" onClick={focus.closeStage}>
-                <Minimize2 className="size-4" aria-hidden="true" />
-              </IconButton>
+              <button
+                type="button"
+                onClick={focus.closeStage}
+                aria-label="Collapse focus stage (Esc)"
+                className="lab-press inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-line bg-surface px-2.5 font-mono text-[11px] font-medium text-ink hover:border-line-strong"
+              >
+                <Minimize2 className="size-3.5 text-muted" aria-hidden="true" />
+                <span className="hidden sm:inline">Esc</span>
+              </button>
             </div>
           </header>
 
-          <div className="mx-auto flex w-full max-w-[1120px] flex-1 flex-col gap-8 px-5 pb-12 pt-2 sm:px-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] lg:items-start lg:gap-10">
-            <section className="flex flex-col items-center gap-6" aria-label="Timer">
-              <div className="relative flex aspect-square w-full max-w-[320px] items-center justify-center sm:max-w-[372px]">
+          <div className="mx-auto flex w-full max-w-[1120px] flex-1 flex-col gap-7 px-5 pb-12 pt-6 sm:px-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] lg:items-start lg:gap-10">
+            <section className="flex flex-col items-center gap-5" aria-label="Timer">
+              <div className="relative flex aspect-square w-full max-w-[320px] items-center justify-center sm:max-w-[364px]">
                 <FocusDial progress={focus.progress} />
-                <div className="relative z-10 flex flex-col items-center gap-2">
-                  <span className="font-mono text-meta font-medium uppercase tracking-[0.18em] text-muted">
+                <div className="relative z-10 flex flex-col items-center gap-1.5">
+                  <span className="font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted">
                     {phaseLabel}
                   </span>
-                  <Odometer value={focus.display} className="text-[56px] font-medium text-ink sm:text-[68px]" />
-                  <span className="max-w-[220px] truncate text-center text-ui text-muted">
-                    {attachment ? attachment.title : 'Free focus'}
+                  <Odometer value={focus.display} className="text-[54px] font-medium text-ink sm:text-[66px]" />
+                  <span className="max-w-[200px] truncate text-center text-ui text-muted">
+                    {attachment?.title ?? state.sessionLabel ?? 'Free focus'}
                   </span>
+                  {isPomodoro ? (
+                    <div
+                      className="mt-1.5 flex items-center gap-1.5"
+                      role="img"
+                      aria-label={`Pomodoro cycle: ${state.cycleCount} of 4 complete`}
+                    >
+                      {[0, 1, 2, 3].map((index) => (
+                        <span
+                          key={index}
+                          aria-hidden="true"
+                          className={cn(
+                            'size-2 rounded-full border transition-colors duration-200',
+                            index < state.cycleCount ? 'border-accent bg-accent' : 'border-line-strong bg-transparent',
+                          )}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
               {isPomodoro ? (
                 <>
-                  <div
-                    className="flex items-center gap-1.5"
-                    role="img"
-                    aria-label={`Pomodoro cycle: ${state.cycleCount} of 4 complete`}
-                  >
-                    {[0, 1, 2, 3].map((index) => (
-                      <span
-                        key={index}
-                        aria-hidden="true"
-                        className={cn(
-                          'size-2.5 rounded-full border transition-colors duration-200',
-                          index < state.cycleCount ? 'border-accent bg-accent' : 'border-line-strong bg-transparent',
-                        )}
-                      />
-                    ))}
-                  </div>
-
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
                     {FOCUS_PRESETS.map((preset) => (
                       <PresetButton
@@ -419,24 +491,38 @@ export function FocusStage() {
                 </p>
               )}
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2.5">
+                <IconButton
+                  label="Reset timer (R)"
+                  onClick={focus.reset}
+                  className="size-10 rounded-full border border-line bg-surface hover:bg-raised"
+                >
+                  <RotateCcw className="size-4" aria-hidden="true" />
+                </IconButton>
                 <button
                   type="button"
                   onClick={focus.toggle}
                   aria-label={running ? 'Pause timer' : 'Start timer'}
                   title={running ? 'Pause (Space)' : 'Play (Space)'}
-                  className="inline-flex size-14 items-center justify-center rounded-full bg-accent text-on-accent shadow-pop transition-transform duration-[120ms] active:scale-[0.97]"
+                  className="lab-press inline-flex h-11 items-center justify-center gap-2 rounded-full bg-accent px-7 text-[14px] font-medium text-on-accent shadow-modal"
                 >
                   {running ? (
-                    <Pause className="size-5" fill="currentColor" aria-hidden="true" />
+                    <>
+                      <Pause className="size-4" fill="currentColor" aria-hidden="true" />
+                      Pause
+                    </>
                   ) : (
-                    <Play className="size-5" fill="currentColor" aria-hidden="true" />
+                    <>
+                      <Play className="size-4" fill="currentColor" aria-hidden="true" />
+                      Start
+                    </>
                   )}
                 </button>
-                <IconButton label="Reset timer (R)" onClick={focus.reset} className="size-10 rounded-full border border-line bg-surface hover:bg-raised">
-                  <RotateCcw className="size-4" aria-hidden="true" />
-                </IconButton>
-                <IconButton label="Skip interval" onClick={focus.skip} className="size-10 rounded-full border border-line bg-surface hover:bg-raised">
+                <IconButton
+                  label="Skip interval"
+                  onClick={focus.skip}
+                  className="size-10 rounded-full border border-line bg-surface hover:bg-raised"
+                >
                   <SkipForward className="size-4" aria-hidden="true" />
                 </IconButton>
               </div>
@@ -447,6 +533,9 @@ export function FocusStage() {
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <Kbd>R</Kbd> reset
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Kbd>J</Kbd> scratchpad
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <Kbd>Esc</Kbd> collapse
@@ -472,15 +561,16 @@ export function FocusStage() {
               </div>
 
               {panel === 'scratchpad' ? (
-                <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-dialog border border-line bg-surface p-4">
+                <div className="card-specular flex min-h-0 flex-1 flex-col gap-3 rounded-[14px] border border-line bg-surface p-4">
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <h2 className="text-ui font-semibold text-ink">Parking lot</h2>
-                    <p className="text-meta text-muted">Raw lines stay on this device until you promote them.</p>
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-dim">Parking Lot</span>
+                    <h2 className="text-ui font-semibold text-ink">Scratchpad</h2>
+                    <p className="text-meta text-muted">Raw lines stay on this device until promoted.</p>
                   </div>
                   <Scratchpad onPromote={promoteScratchLine} canPromote={canPromote} />
                 </div>
               ) : attachment ? (
-                <div className="flex min-h-0 flex-col gap-4 rounded-dialog border border-line bg-surface p-4">
+                <div className="card-specular flex min-h-0 flex-col gap-4 rounded-[14px] border border-line bg-surface p-4">
                   <div className="flex flex-col gap-2">
                     <div className="flex min-w-0 items-start justify-between gap-2">
                       <h2 className="min-w-0 text-balance text-title font-semibold leading-6 text-ink">
@@ -494,14 +584,14 @@ export function FocusStage() {
                         Detach
                       </button>
                     </div>
-                    <span className="inline-flex h-6 w-fit items-center gap-1.5 rounded-full border border-line bg-canvas px-2 text-meta text-muted">
+                    <span className="inline-flex h-6 w-fit items-center gap-1.5 rounded-full border border-line bg-recessed px-2 text-meta text-muted">
                       <span aria-hidden="true" className={cn('size-1.5 rounded-full', accentDotClass(attachment.accent))} />
                       {attachment.boardTitle}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-meta font-medium text-muted">Description</span>
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-dim">Checklist / Notes</span>
                     {editable && attachedTask ? (
                       editing ? (
                         <button
@@ -533,17 +623,15 @@ export function FocusStage() {
                       onBlur={saveDescription}
                       rows={10}
                       aria-label="Task description"
-                      placeholder="Add a description… Markdown is supported."
+                      placeholder="Add a description… Markdown checklists supported."
                       className="field min-h-[220px] text-body leading-relaxed"
                     />
                   ) : (
-                    <div className="scroll-thin min-h-[140px] flex-1 overflow-y-auto rounded-card border border-line bg-canvas p-3">
+                    <div className="scroll-thin min-h-[140px] flex-1 overflow-y-auto rounded-[10px] border border-line bg-recessed/50 p-3">
                       {attachedTask ? (
                         description.trim() ? (
                           <div className="md">
-                            <MarkdownContent
-                              onToggleChecklistItem={editable ? toggleDescriptionItem : undefined}
-                            >
+                            <MarkdownContent onToggleChecklistItem={editable ? toggleDescriptionItem : undefined}>
                               {description}
                             </MarkdownContent>
                           </div>
@@ -556,14 +644,13 @@ export function FocusStage() {
                     </div>
                   )}
 
-                  <Button
-                    variant="primary"
-                    onClick={() => void focus.completeAttached()}
-                    disabled={!editable}
-                    className="w-full"
-                  >
-                    Complete & Log
-                  </Button>
+                  {editable ? (
+                    <Button variant="primary" onClick={() => void focus.completeAttached()} className="w-full">
+                      Complete & Log
+                    </Button>
+                  ) : (
+                    <p className="font-mono text-[11px] text-dim">Read-only board · local timer only.</p>
+                  )}
                 </div>
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -571,7 +658,7 @@ export function FocusStage() {
                     <h2 className="text-ui font-semibold text-ink">Attach a task</h2>
                     <span className="font-mono text-meta tabular-nums text-muted">{attachable.length} open</span>
                   </div>
-                  <div className="scroll-thin max-h-[52dvh] min-h-[160px] overflow-y-auto rounded-dialog border border-line bg-surface lg:max-h-[calc(100dvh-260px)]">
+                  <div className="card-specular scroll-thin max-h-[52dvh] min-h-[160px] overflow-y-auto rounded-[14px] border border-line bg-surface lg:max-h-[calc(100dvh-260px)]">
                     {!today ? (
                       <p className="p-4 text-ui text-muted">Loading tasks…</p>
                     ) : attachable.length === 0 ? (
@@ -604,13 +691,13 @@ export function FocusStage() {
                                     editable: true,
                                   })
                                 }
-                                className="inline-flex h-7 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-meta font-medium text-ink transition-colors duration-[120ms] hover:border-line-strong hover:bg-raised"
+                                className="lab-press inline-flex h-7 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-meta font-medium text-ink hover:border-accent/60 hover:bg-raised"
                               >
                                 Attach
                               </button>
                             ) : (
                               <span
-                                className="inline-flex h-6 shrink-0 items-center rounded-full border border-line px-2 text-meta text-muted"
+                                className="inline-flex h-6 shrink-0 items-center rounded-full border border-line px-2 font-mono text-[10px] text-dim"
                                 title="Viewer access — attach is disabled"
                               >
                                 Read-only

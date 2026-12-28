@@ -1,7 +1,7 @@
-import { WorkspaceApp } from '@/components/workspace/workspace-app'
+import { Dashboard } from '@/components/workspace/dashboard'
 
 export const dynamic = 'force-dynamic'
 
-export default function Page() {
-  return <WorkspaceApp />
+export default function DashboardPage() {
+  return <Dashboard />
 }

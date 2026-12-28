@@ -1,9 +1,11 @@
 'use client'
 
+import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import {
   ChevronsUpDown,
   Columns3,
+  Keyboard,
   KeyRound,
   LayoutGrid,
   List,
@@ -37,6 +39,8 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
     refreshing,
     permissions,
     signOut,
+    keycapHudEnabled,
+    setKeycapHudEnabled,
   } = useWorkspace()
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [modifier, setModifier] = useState('⌘')
@@ -54,36 +58,30 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const activeBoardTitle = board?.title ?? activeBoardSummary?.title ?? 'Board'
   const activeAccent = resolveAccent(board?.id === activeBoardId ? board?.accent : activeBoardSummary?.accent)
   const saving = syncState === 'saving'
-
-  const viewToggle = (
-    <Segmented
-      ariaLabel="Board view"
-      value={viewMode}
-      onChange={setViewMode}
-      options={[
-        { value: 'kanban', label: 'Kanban', icon: Columns3 },
-        { value: 'list', label: 'List', icon: List },
-      ]}
-    />
-  )
+  const totalCount = board?.tasks.length ?? 0
+  const doneCount = board ? board.tasks.filter((task) => task.completed).length : 0
+  const donePercent = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
 
   return (
-    <header className="relative z-30 flex h-topbar shrink-0 items-center gap-1 border-b border-line bg-canvas px-2.5 sm:px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        <button
-          type="button"
-          onClick={() => navigate({ name: 'dashboard' })}
+    <header
+      data-accent={onBoard ? activeAccent : undefined}
+      className="relative z-30 flex h-topbar shrink-0 items-center gap-2 border-b border-line bg-canvas/95 px-3 backdrop-blur-sm sm:px-5"
+    >
+      {/* Left: wordmark + contextual board switcher (no duplicate Today/Boards nav) */}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+        <Link
+          href="/"
           aria-label="lab / todo — all boards"
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-card px-1.5 font-mono text-ui font-medium tracking-[-0.02em] text-ink transition-colors duration-[120ms] hover:bg-raised"
+          className="lab-press inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 font-mono text-[14px] font-semibold tracking-[-0.02em] text-ink transition-colors hover:bg-raised"
         >
           <span>lab</span>
-          <span className="text-muted">/</span>
+          <span className="font-normal text-muted">/</span>
           <span>todo</span>
-        </button>
+        </Link>
 
         {onBoard ? (
           <>
-            <span className="mx-0.5 hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
+            <span className="hidden h-4 w-px bg-line sm:block" aria-hidden="true" />
             <Menu
               align="start"
               label="Switch board"
@@ -92,10 +90,10 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
                 <button
                   {...props}
                   aria-label={`Board: ${activeBoardTitle}. Switch board`}
-                  className="inline-flex h-8 min-w-0 max-w-[120px] items-center gap-1.5 rounded-card px-2 text-ui font-medium text-ink transition-colors duration-[120ms] hover:bg-raised sm:max-w-[220px]"
+                  className="lab-press inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-transparent px-1.5 text-ui font-medium text-ink transition-colors hover:border-line hover:bg-raised sm:min-w-0 sm:max-w-[230px] sm:gap-1.5 sm:px-2"
                 >
                   <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', accentDotClass(activeAccent))} />
-                  <span className="truncate">{activeBoardTitle}</span>
+                  <span className="hidden truncate sm:inline">{activeBoardTitle}</span>
                   <ChevronsUpDown className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
                 </button>
               )}
@@ -122,20 +120,34 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         ) : null}
       </div>
 
-      {onBoard ? <div className="hidden shrink-0 md:block">{viewToggle}</div> : null}
+      {/* Center: Kanban / List toggle on active board */}
+      {onBoard ? (
+        <div className="hidden shrink-0 md:block">
+          <Segmented
+            ariaLabel="Board view"
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: 'kanban', label: 'Kanban', icon: Columns3 },
+              { value: 'list', label: 'List', icon: List },
+            ]}
+          />
+        </div>
+      ) : null}
 
-      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+      {/* Right: Search, Filter, Sync, Surface Material Switch, Account Menu */}
+      <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={onOpenPalette}
-          aria-label="Search boards and tasks"
-          className="hidden h-8 w-[160px] items-center gap-2 rounded-card border border-line bg-surface pl-2.5 pr-1.5 text-ui text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink sm:inline-flex lg:w-[212px]"
+          aria-label="Open command lens"
+          className="hidden h-8 w-[148px] items-center gap-2 rounded-[8px] border border-line bg-recessed pl-2.5 pr-1.5 text-ui text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink sm:inline-flex lg:w-[200px]"
         >
           <Search className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="flex-1 truncate text-left">Search</span>
-          <Kbd>{modifier} K</Kbd>
+          <span className="flex-1 truncate text-left">Search…</span>
+          <Kbd>{modifier}K</Kbd>
         </button>
-        <IconButton label="Search boards and tasks" onClick={onOpenPalette} className="sm:hidden">
+        <IconButton label="Open command lens" onClick={onOpenPalette} className="sm:hidden">
           <Search className="size-4" aria-hidden="true" />
         </IconButton>
 
@@ -144,17 +156,17 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         {onBoard ? (
           <div className="flex items-center">
             <span
-              className="hidden w-[54px] pr-1 text-right font-mono text-meta tabular-nums text-muted sm:inline"
+              className="hidden w-[58px] pr-1 text-right font-mono text-[11px] tabular-nums text-dim sm:inline"
               aria-live="polite"
             >
-              {saving ? 'Saving…' : 'Saved'}
+              {saving ? 'SAVING' : 'SAVED'}
             </span>
             <IconButton
               label={refreshing ? 'Refreshing workspace' : 'Refresh workspace'}
               onClick={() => void refreshAll()}
               disabled={refreshing}
             >
-              <RefreshCw className={cn('size-4', (refreshing || saving) && 'spin-refresh')} aria-hidden="true" />
+              <RefreshCw className={cn('size-3.5', (refreshing || saving) && 'spin-refresh')} aria-hidden="true" />
             </IconButton>
           </div>
         ) : null}
@@ -164,12 +176,12 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         <Menu
           align="end"
           label="Account menu"
-          minWidth={216}
+          minWidth={228}
           renderTrigger={(props) => (
             <button
               {...props}
               aria-label="Account menu"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-[120ms] hover:bg-raised"
+              className="lab-press inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-[120ms] hover:bg-raised"
             >
               <Initials name={session.displayName} />
             </button>
@@ -182,6 +194,13 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
               label: 'Change password',
               icon: KeyRound,
               onSelect: () => setPasswordOpen(true),
+            },
+            {
+              id: 'keycap-hud',
+              label: 'Keycap Echo HUD',
+              icon: Keyboard,
+              checked: keycapHudEnabled,
+              onSelect: () => setKeycapHudEnabled(!keycapHudEnabled),
             },
             ...(permissions.canManageUsers
               ? [
@@ -205,6 +224,15 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
           ]}
         />
       </div>
+
+      {/* 2px board completion hairline along bottom edge of top bar */}
+      {onBoard && board ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-px left-0 h-[2px] bg-accent transition-[width] duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
+          style={{ width: `${donePercent}%` }}
+        />
+      ) : null}
 
       <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </header>

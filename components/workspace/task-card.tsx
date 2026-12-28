@@ -13,15 +13,16 @@ import { ChecklistBadge, PriorityMark, TagPill } from './ui/bits'
 import { TaskCheckbox } from './ui/checkbox'
 import { useWorkspace } from './workspace-provider'
 
-/** Compact logged-focus readout used on cards and list rows: `1× · 25m`. */
 export function FocusBadges({ task }: { task: Task }) {
   const pomodoros = task.pomodoroCount ?? 0
   const spent = task.timeSpentSeconds ?? 0
   if (pomodoros === 0 && spent === 0) return null
-  const label = [pomodoros > 0 ? `${pomodoros}×` : null, spent > 0 ? formatDuration(spent) : null].filter(Boolean).join(' · ')
+  const label = [pomodoros > 0 ? `${pomodoros}×` : null, spent > 0 ? formatDuration(spent) : null]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <span
-      className="inline-flex shrink-0 items-center font-mono text-meta tabular-nums text-muted"
+      className="inline-flex shrink-0 items-center font-mono text-[11px] tabular-nums text-muted"
       title={`${label} focused`}
     >
       {label}
@@ -33,31 +34,39 @@ interface TaskTitleProps {
   title: string
   completed: boolean
   animate?: boolean
-  /** Kanban cards wrap to two lines; table rows stay on one. */
   lines?: 1 | 2
 }
 
-/**
- * Title with the signature completion treatment: colour dims and a hairline
- * sweeps left to right under the text. Two-line titles use a plain line-through
- * so wrapped lines stay legible.
- */
 export function TaskTitle({ title, completed, animate = true, lines = 1 }: TaskTitleProps) {
   const multiline = lines === 2
+  if (multiline) {
+    return (
+      <span className="relative block max-w-full align-top">
+        <span
+          className={cn(
+            'task-title-strike line-clamp-2 text-[13px] font-medium leading-[1.4]',
+            completed ? 'text-muted' : 'text-ink',
+          )}
+          data-completed={completed ? 'true' : 'false'}
+        >
+          {title}
+        </span>
+        {completed ? <span className="sr-only"> (completed)</span> : null}
+      </span>
+    )
+  }
 
   return (
-    <span className={cn('relative max-w-full align-top', multiline ? 'block' : 'inline-block')}>
+    <span className="relative inline-block max-w-full align-top">
       <span
         className={cn(
-          'block text-ui font-medium leading-5 transition-colors duration-200',
-          multiline ? 'line-clamp-2' : 'truncate',
+          'block truncate text-[13px] font-medium leading-5 transition-colors duration-200',
           completed ? 'text-muted' : 'text-ink',
-          multiline && completed && 'line-through decoration-muted',
         )}
       >
         {title}
       </span>
-      {multiline ? null : animate ? (
+      {animate ? (
         <motion.span
           aria-hidden="true"
           className="pointer-events-none absolute left-0 top-1/2 h-px w-full origin-left bg-muted"
@@ -76,12 +85,22 @@ export function TaskTitle({ title, completed, animate = true, lines = 1 }: TaskT
 interface TaskMetaProps {
   task: Task
   completed: boolean
-  /** Present for editors and owners; viewers never see the star toggle. */
   onToggleTodayFocus?: () => void
   showTodayStar?: boolean
+  activeSpotlightTag?: string | null
+  onHoverTag?: (tag: string | null) => void
+  onClickTag?: (tag: string) => void
 }
 
-export function TaskMeta({ task, completed, onToggleTodayFocus, showTodayStar = false }: TaskMetaProps) {
+export function TaskMeta({
+  task,
+  completed,
+  onToggleTodayFocus,
+  showTodayStar = false,
+  activeSpotlightTag = null,
+  onHoverTag,
+  onClickTag,
+}: TaskMetaProps) {
   const due = task.dueDate ? formatDueDate(task.dueDate) : null
   const overdue = due !== null && due.overdue && !completed
   const extraTags = task.tags.length - 2
@@ -93,12 +112,12 @@ export function TaskMeta({ task, completed, onToggleTodayFocus, showTodayStar = 
           <PriorityMark priority={task.priority} />
           {due ? (
             <span
-              className="inline-flex items-center gap-1 font-mono text-meta tabular-nums text-muted"
+              className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-muted"
               title={overdue ? `${due.full} · Overdue` : due.full}
             >
-              <span className="shrink-0 whitespace-nowrap">{due.label}</span>
+              <span className={cn('shrink-0 whitespace-nowrap', overdue && 'text-danger')}>{due.label}</span>
               {overdue ? (
-                <span className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-danger-soft px-1.5 font-sans text-meta font-medium leading-none text-danger">
+                <span className="inline-flex h-4 shrink-0 items-center rounded-[4px] bg-danger-soft px-1 font-sans text-[10px] font-medium leading-none text-danger">
                   Overdue
                 </span>
               ) : null}
@@ -128,13 +147,20 @@ export function TaskMeta({ task, completed, onToggleTodayFocus, showTodayStar = 
         ) : null}
       </div>
       {task.tags.length > 0 ? (
-        <div className="mt-1.5 flex min-w-0 items-center gap-1.5">
+        <div className="pointer-events-auto relative z-[2] mt-1.5 flex min-w-0 items-center gap-1.5">
           {task.tags.slice(0, 2).map((tag) => (
-            <TagPill key={tag} tag={tag} />
+            <TagPill
+              key={tag}
+              tag={tag}
+              active={activeSpotlightTag === tag}
+              onMouseEnter={onHoverTag ? () => onHoverTag(tag) : undefined}
+              onMouseLeave={onHoverTag ? () => onHoverTag(null) : undefined}
+              onClick={onClickTag ? () => onClickTag(tag) : undefined}
+            />
           ))}
           {extraTags > 0 ? (
             <span
-              className="shrink-0 text-meta text-muted"
+              className="shrink-0 font-mono text-[11px] text-dim"
               title={task.tags.slice(2).map((tag) => `#${tag}`).join(' ')}
             >
               +{extraTags}
@@ -146,10 +172,14 @@ export function TaskMeta({ task, completed, onToggleTodayFocus, showTodayStar = 
   )
 }
 
-/** Non-interactive face used inside the drag overlay. */
 export function TaskCardStatic({ task, className }: { task: Task; className?: string }) {
   return (
-    <div className={cn('card-specular rounded-card border border-line-strong bg-surface px-2.5 py-2.5', className)}>
+    <div
+      className={cn(
+        'lab-surface-card rotate-[1.5deg] rounded-[10px] border border-accent/60 bg-surface px-3 py-2.5',
+        className,
+      )}
+    >
       <div className="flex items-start gap-2">
         <span
           aria-hidden="true"
@@ -170,16 +200,31 @@ export function TaskCardStatic({ task, className }: { task: Task; className?: st
 interface SortableTaskCardProps {
   task: Task
   canEdit: boolean
+  isFocused?: boolean
+  isDimmed?: boolean
+  activeSpotlightTag?: string | null
+  onHoverTag?: (tag: string | null) => void
+  onClickTag?: (tag: string) => void
   onOpen: (taskId: string) => void
   onToggleComplete: (taskId: string, completed: boolean) => void
   shouldIgnoreClick: () => boolean
 }
 
-/** Completion state is previewed on the card for a beat before the task moves to Done. */
 const COMPLETE_SETTLE_MS = 240
 const UNCOMPLETE_SETTLE_MS = 150
 
-export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shouldIgnoreClick }: SortableTaskCardProps) {
+export function SortableTaskCard({
+  task,
+  canEdit,
+  isFocused = false,
+  isDimmed = false,
+  activeSpotlightTag = null,
+  onHoverTag,
+  onClickTag,
+  onOpen,
+  onToggleComplete,
+  shouldIgnoreClick,
+}: SortableTaskCardProps) {
   const { attributes, listeners, setNodeRef, isDragging } = useSortable({
     id: task.id,
     data: { type: 'task', columnId: task.columnId },
@@ -200,6 +245,7 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
   )
 
   const completed = pending ?? task.completed
+  const isTimerActive = focus.active && focus.state.attachment?.taskId === task.id
 
   function handleFocus(event: ReactMouseEvent<HTMLButtonElement>) {
     event.stopPropagation()
@@ -213,7 +259,6 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
         editable: true,
       })
     } else if (focus.state.status !== 'running') {
-      // Viewers get a local free-form timer with no API writes.
       focus.start()
     }
     focus.openStage()
@@ -238,6 +283,12 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
       layout="position"
       transition={{ layout: { type: 'spring', stiffness: 520, damping: 42, mass: 0.7 } }}
       data-task-id={task.id}
+      data-dimmed={isDimmed ? 'true' : 'false'}
+      data-cursor-focused={isFocused ? 'true' : 'false'}
+      style={{
+        opacity: isDragging ? 0 : isDimmed ? 0.25 : 1,
+        transition: 'opacity 180ms ease',
+      }}
       className={cn('group relative list-none', isDragging && 'z-10')}
     >
       <div
@@ -246,10 +297,21 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
           pointerDown?.(event)
         }}
         className={cn(
-          'card-specular relative rounded-card border border-line bg-surface transition-[border-color,transform,opacity] duration-[140ms] hover:-translate-y-px hover:border-line-strong',
-          isDragging && 'opacity-0',
+          'lab-surface-card relative rounded-[10px] border bg-surface hover:border-line-strong',
+          isTimerActive ? 'border-accent/70 ring-1 ring-accent/20' : 'border-line',
         )}
       >
+        {/* Gliding keyboard cursor selection frame (J/K/H/L) */}
+        {isFocused && !isDragging ? (
+          <motion.div
+            layoutId="kanban-cursor-frame"
+            transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[2px] z-[3] rounded-[12px] border-[1.5px] border-accent"
+            style={{ boxShadow: '0 0 0 3px var(--accent-soft)' }}
+          />
+        ) : null}
+
         <button
           type="button"
           onClick={() => {
@@ -257,10 +319,10 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
             onOpen(task.id)
           }}
           aria-label={`Open task: ${task.title}`}
-          className="absolute inset-0 z-0 rounded-[7px]"
+          className="absolute inset-0 z-0 rounded-[9px]"
         />
 
-        <div className="pointer-events-none relative z-[1] flex items-start gap-2 px-2.5 py-2.5">
+        <div className="pointer-events-none relative z-[1] flex items-start gap-2.5 px-3 py-2.5">
           <span className="pointer-events-auto mt-0.5">
             <TaskCheckbox
               checked={completed}
@@ -279,6 +341,9 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
                 task={task}
                 completed={completed}
                 showTodayStar={canEdit}
+                activeSpotlightTag={activeSpotlightTag}
+                onHoverTag={onHoverTag}
+                onClickTag={onClickTag}
                 onToggleTodayFocus={
                   canEdit && board
                     ? () => void toggleTodayFocus(board.id, task.id, !task.isTodayFocus)
@@ -289,19 +354,21 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleFocus}
-          onPointerDown={(event) => event.stopPropagation()}
-          aria-label={canEdit ? `Focus on “${task.title}”` : `Start a focus timer for “${task.title}”`}
-          title="Focus"
-          className={cn(
-            'absolute top-1.5 z-[2] inline-flex size-6 items-center justify-center rounded-[6px] bg-surface text-muted opacity-100 transition-[opacity,background-color,color] duration-[120ms] hover:bg-raised hover:text-ink focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100',
-            canEdit ? 'right-8' : 'right-1',
-          )}
-        >
-          <Play className="size-3.5" aria-hidden="true" />
-        </button>
+        {!completed ? (
+          <button
+            type="button"
+            onClick={handleFocus}
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-label={canEdit ? `Focus on “${task.title}”` : `Start a focus timer for “${task.title}”`}
+            title="Focus"
+            className={cn(
+              'absolute top-2 z-[2] inline-flex size-6 items-center justify-center rounded-[6px] bg-surface text-muted opacity-100 transition-[opacity,background-color,color] duration-[120ms] hover:bg-raised hover:text-accent focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100',
+              canEdit ? 'right-8' : 'right-1.5',
+            )}
+          >
+            <Play className="size-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
 
         {canEdit ? (
           <button
@@ -314,7 +381,7 @@ export function SortableTaskCard({ task, canEdit, onOpen, onToggleComplete, shou
               event.stopPropagation()
               pointerDown?.(event)
             }}
-            className="absolute right-1 top-1.5 z-[2] inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-[6px] bg-surface text-muted opacity-100 transition-opacity duration-[120ms] hover:bg-raised hover:text-ink focus-visible:opacity-100 active:cursor-grabbing md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+            className="absolute right-1.5 top-2 z-[2] inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-[6px] bg-surface text-muted opacity-100 transition-opacity duration-[120ms] hover:bg-raised hover:text-ink focus-visible:opacity-100 active:cursor-grabbing md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
           >
             <GripVertical className="size-3.5" aria-hidden="true" />
           </button>

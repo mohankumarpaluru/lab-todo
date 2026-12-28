@@ -91,12 +91,18 @@ export function BoardView() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="relative shrink-0 border-b border-line px-4 pb-3 pt-5 sm:px-6 sm:pt-6">
+      <div className="relative shrink-0 border-b border-line bg-canvas/70 px-4 pb-3 pt-4 backdrop-blur-sm sm:px-6 sm:pt-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <h1 className="text-balance text-display font-semibold leading-[1.2] tracking-[-0.015em] text-ink">{board.title}</h1>
-            <p className="font-mono text-meta tabular-nums text-muted">
-              {openCount} open <span aria-hidden="true">·</span> {doneCount} done
+            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">
+              {canEdit ? (canManage ? 'Board · Owner' : 'Board · Editor') : 'Board · Read-Only'}
+            </span>
+            <h1 className="text-balance text-display font-semibold leading-[1.2] tracking-[-0.02em] text-ink">
+              {board.title}
+            </h1>
+            <p className="font-mono text-[11px] tabular-nums text-muted">
+              {openCount} open <span aria-hidden="true">·</span> {doneCount} done <span aria-hidden="true">·</span>{' '}
+              {donePercent}%
             </p>
           </div>
 
@@ -185,9 +191,9 @@ export function BoardView() {
       {board.sizeWarning ? (
         <div
           role="status"
-          className="shrink-0 border-b border-line bg-raised px-4 py-1.5 font-mono text-meta leading-relaxed text-muted sm:px-6"
+          className="shrink-0 border-b border-danger/30 bg-danger-soft px-4 py-1.5 font-mono text-[11px] leading-relaxed text-danger sm:px-6"
         >
-          {`This board file is ${Math.round(board.sizeWarning.sizeBytes / 1024)} KB — nearing GitHub’s 1 MB Contents API limit. Consider archiving finished tasks.`}
+          {`SIZE WARNING · ${Math.round(board.sizeWarning.sizeBytes / 1024)} KB — nearing GitHub’s 1 MB Contents API limit. Consider archiving finished tasks.`}
         </div>
       ) : null}
 

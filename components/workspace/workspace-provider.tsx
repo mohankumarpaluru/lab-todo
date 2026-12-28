@@ -1,8 +1,10 @@
 'use client'
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
 import {
   addColumnInBoard,
+  clearScheduleInBoard,
   createId,
   deleteColumnInBoard,
   deleteTaskInBoard,
@@ -20,10 +22,20 @@ import {
 import { todayISO } from '@/lib/workspace/dates'
 import { WorkspaceConflictError, WorkspaceError } from '@/lib/workspace/errors'
 import { EMPTY_FILTERS, type FilterState } from '@/lib/workspace/filters'
+import {
+  MAX_FOCUS_STARS,
+  createSessionTicket,
+  readLocalRhythmHistory,
+  recordLocalFocusDay,
+  type RhythmHistoryMap,
+  type SessionTicket,
+  type ShutdownReceiptData,
+} from '@/lib/workspace/focus-rhythm'
 import { resolveOptimisticFailure } from '@/lib/workspace/optimistic'
 import { BOARD_ACCESS_LABEL, permissionsFor, type Permissions } from '@/lib/workspace/permissions'
 import type { WorkspaceStatus } from '@/lib/workspace/repository'
-import { getRepository } from '@/lib/workspace/repository-instance'
+import { getRepository, resetRepository } from '@/lib/workspace/repository-instance'
+import { soundEngine } from '@/lib/workspace/sound-engine'
 import type {
   BoardAccent,
   BoardShare,
@@ -39,8 +51,9 @@ import type {
   User,
   UserStatus,
 } from '@/lib/workspace/types'
+import type { KeycapEchoEvent } from './keycap-echo-hud'
 
-/** The app is mounted under basePath /todo; client history and links include it. */
+/** The app is mounted under basePath /todo; raw full paths include it. */
 export const APP_BASE_PATH = '/todo'
 
 export type Route =
@@ -50,7 +63,6 @@ export type Route =
   | { name: 'board'; boardId: string }
   | { name: 'users' }
 
-/** The dock's soft-delete undo state: rendered by the dock with a hairline countdown. */
 export interface UndoBar {
   id: string
   message: string
@@ -69,19 +81,29 @@ export interface Toast {
   duration: number
 }
 
-export function routeToPath(route: Route): string {
+const INTENT_KEY = 'lab-todo:tomorrow-intent'
+const OFF_CLOCK_KEY = 'lab-todo:off-clock'
+const KEYCAP_HUD_KEY = 'lab-todo:keycap-hud'
+
+/** Unprefixed App Router path (Next.js automatically prepends basePath '/todo'). */
+export function routeToAppPath(route: Route): string {
   switch (route.name) {
     case 'login':
-      return `${APP_BASE_PATH}/login`
+      return '/login'
     case 'today':
-      return `${APP_BASE_PATH}/today`
+      return '/today'
     case 'board':
-      return `${APP_BASE_PATH}/boards/${encodeURIComponent(route.boardId)}`
+      return `/boards/${encodeURIComponent(route.boardId)}`
     case 'users':
-      return `${APP_BASE_PATH}/admin/users`
+      return '/admin/users'
     default:
-      return APP_BASE_PATH
+      return '/'
   }
+}
+
+export function routeToPath(route: Route): string {
+  const rel = routeToAppPath(route)
+  return rel === '/' ? APP_BASE_PATH : `${APP_BASE_PATH}${rel}`
 }
 
 export function routeFromPath(pathname: string): Route {
@@ -154,12 +176,16 @@ export interface WorkspaceContextValue {
   closeTask: () => void
   quickAdd: { tick: number; columnId: string | null }
   requestQuickAdd: (columnId?: string) => void
+  captureOpen: boolean
+  setCaptureOpen: (open: boolean) => void
+
+  cursorTaskId: string | null
+  setCursorTaskId: (taskId: string | null) => void
 
   createTask: (input: CreateTaskInput) => Promise<Task | null>
   updateTask: (boardId: string, taskId: string, patch: TaskPatch) => Promise<void>
   moveTask: (boardId: string, taskId: string, target: { columnId: string; index: number }) => Promise<void>
   setTaskCompleted: (boardId: string, taskId: string, completed: boolean) => Promise<void>
-  /** Works on any accessible board, including one that is not the open board. */
   setTaskCompletedAnywhere: (boardId: string, taskId: string, completed: boolean) => Promise<void>
   deleteTask: (boardId: string, taskId: string) => void
 
@@ -170,10 +196,32 @@ export interface WorkspaceContextValue {
   ) => Promise<void>
   toggleTodayFocus: (boardId: string, taskId: string, isTodayFocus: boolean) => Promise<void>
   scheduleTask: (boardId: string, taskId: string, schedule: TaskSchedule) => Promise<void>
+  clearSchedule: (boardId: string, taskId: string) => Promise<void>
 
   triageOpen: boolean
   openTriage: () => void
   closeTriage: () => void
+
+  shutdownOpen: boolean
+  openShutdown: () => void
+  closeShutdown: () => void
+  tomorrowIntent: string
+  setTomorrowIntent: (intent: string) => void
+  offClock: boolean
+  offClockReceipt: ShutdownReceiptData | null
+  clockOut: (receipt: ShutdownReceiptData) => void
+  dismissOffClock: () => void
+
+  rhythmHistory: RhythmHistoryMap
+  recordRhythm: (delta: { focusSeconds?: number; tasksCompleted?: number; pomodoros?: number }) => void
+  activeTicket: SessionTicket | null
+  showTicket: (ticket: SessionTicket) => void
+  dismissTicket: () => void
+
+  keycapEcho: KeycapEchoEvent | null
+  echoKey: (keyLabel: string, actionLabel: string) => void
+  keycapHudEnabled: boolean
+  setKeycapHudEnabled: (enabled: boolean) => void
 
   addColumn: (boardId: string, title: string) => Promise<void>
   renameColumn: (boardId: string, columnId: string, title: string) => Promise<void>
@@ -202,9 +250,12 @@ export function useWorkspace(): WorkspaceContextValue {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const router = useRouter()
+  const pathname = usePathname() ?? '/'
+  const route = routeFromPath(pathname)
+
   const [ready, setReady] = useState(false)
   const [status, setStatus] = useState<WorkspaceStatus | null>(null)
-  const [route, setRoute] = useState<Route>({ name: 'dashboard' })
   const [session, setSession] = useState<User | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [boards, setBoards] = useState<BoardSummary[]>([])
@@ -217,13 +268,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [syncState, setSyncState] = useState<SyncState>('saved')
   const [refreshing, setRefreshing] = useState(false)
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
+  const [cursorTaskId, setCursorTaskId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{ tick: number; columnId: string | null }>({ tick: 0, columnId: null })
+  const [captureOpen, setCaptureOpen] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [undoBar, setUndoBar] = useState<UndoBar | null>(null)
   const [triageOpen, setTriageOpen] = useState(false)
+  const [shutdownOpen, setShutdownOpen] = useState(false)
+  const [tomorrowIntent, setTomorrowIntentState] = useState('')
+  const [offClock, setOffClock] = useState(false)
+  const [offClockReceipt, setOffClockReceipt] = useState<ShutdownReceiptData | null>(null)
+  const [rhythmHistory, setRhythmHistory] = useState<RhythmHistoryMap>({})
+  const [activeTicket, setActiveTicket] = useState<SessionTicket | null>(null)
+  const [keycapEcho, setKeycapEcho] = useState<KeycapEchoEvent | null>(null)
+  const [keycapHudEnabled, setKeycapHudEnabledState] = useState(true)
 
   const sessionRef = useRef<User | null>(null)
-  const routeRef = useRef<Route>({ name: 'dashboard' })
+  const routeRef = useRef<Route>(route)
   const boardRef = useRef<BoardWithTasks | null>(null)
   const confirmedBoardRef = useRef<BoardWithTasks | null>(null)
   const boardsRef = useRef<BoardSummary[]>([])
@@ -232,6 +293,50 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const boardSeq = useRef(0)
   const pendingWrites = useRef(0)
   const pendingDelete = useRef<PendingDelete | null>(null)
+  const keycapTimerRef = useRef<number | null>(null)
+  const keycapSeqRef = useRef(0)
+  const audioFlagRef = useRef(false)
+  const lastSyncedPathRef = useRef<string | null>(null)
+
+  routeRef.current = route
+
+  // Hydrate strictly ephemeral localStorage preferences after mount (SSR-safe).
+  useEffect(() => {
+    try {
+      const savedIntent = window.localStorage.getItem(INTENT_KEY)
+      if (savedIntent) setTomorrowIntentState(savedIntent)
+
+      const savedOffClock = window.localStorage.getItem(OFF_CLOCK_KEY)
+      if (savedOffClock) {
+        const parsed = JSON.parse(savedOffClock) as { open?: boolean; receipt?: ShutdownReceiptData | null }
+        if (parsed.open === true && parsed.receipt) {
+          setOffClock(true)
+          setOffClockReceipt(parsed.receipt)
+        }
+      }
+
+      const savedHud = window.localStorage.getItem(KEYCAP_HUD_KEY)
+      if (savedHud === 'off') setKeycapHudEnabledState(false)
+
+      audioFlagRef.current = window.localStorage.getItem('lab-todo:focus-audio') === 'on'
+      setRhythmHistory(readLocalRhythmHistory())
+    } catch {
+      // Ignore storage errors in private mode.
+    }
+
+    const onStorage = () => {
+      try {
+        audioFlagRef.current = window.localStorage.getItem('lab-todo:focus-audio') === 'on'
+      } catch {
+        audioFlagRef.current = false
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      if (keycapTimerRef.current !== null) window.clearTimeout(keycapTimerRef.current)
+    }
+  }, [])
 
   // ---------------------------------------------------------------- primitives
 
@@ -255,13 +360,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setBoard(next)
   }
 
-  function setRouteState(next: Route) {
-    routeRef.current = next
-    setRoute(next)
-  }
-
   function actorId(): string {
     return sessionRef.current?.id ?? 'unknown'
+  }
+
+  function canFetchWorkspaceData(): boolean {
+    const user = sessionRef.current
+    return Boolean(user && !user.mustChangePassword)
   }
 
   function beginBoardMutation(boardId: string): number {
@@ -297,18 +402,84 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function dismissToast(id: string) {
+  const dismissToast = useCallback((id: string) => {
     setToasts((previous) => previous.filter((toast) => toast.id !== id))
-  }
+  }, [])
 
-  function pushToast(input: Omit<Toast, 'id' | 'duration'> & { id?: string; duration?: number }) {
+  const pushToast = useCallback((input: Omit<Toast, 'id' | 'duration'> & { id?: string; duration?: number }) => {
     const id = input.id ?? createId('toast')
     const toast: Toast = { duration: 3200, ...input, id }
     setToasts((previous) => {
       if (previous.some((candidate) => candidate.id === id)) return previous
       return [...previous.slice(-2), toast]
     })
-  }
+  }, [])
+
+  const showTicket = useCallback((ticket: SessionTicket) => {
+    setActiveTicket(ticket)
+  }, [])
+
+  const dismissTicket = useCallback(() => {
+    setActiveTicket(null)
+  }, [])
+
+  const recordRhythm = useCallback((delta: { focusSeconds?: number; tasksCompleted?: number; pomodoros?: number }) => {
+    const updated = recordLocalFocusDay(todayISO(), delta)
+    setRhythmHistory(updated)
+  }, [])
+
+  const echoKey = useCallback(
+    (keyLabel: string, actionLabel: string) => {
+      if (!keycapHudEnabled) return
+      keycapSeqRef.current += 1
+      setKeycapEcho({ id: keycapSeqRef.current, keyLabel, actionLabel })
+      if (keycapTimerRef.current !== null) window.clearTimeout(keycapTimerRef.current)
+      keycapTimerRef.current = window.setTimeout(() => {
+        setKeycapEcho(null)
+      }, 1150)
+    },
+    [keycapHudEnabled],
+  )
+
+  const setKeycapHudEnabled = useCallback((enabled: boolean) => {
+    setKeycapHudEnabledState(enabled)
+    if (!enabled) setKeycapEcho(null)
+    try {
+      window.localStorage.setItem(KEYCAP_HUD_KEY, enabled ? 'on' : 'off')
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [])
+
+  const setTomorrowIntent = useCallback((intent: string) => {
+    setTomorrowIntentState(intent)
+    try {
+      if (intent.trim()) window.localStorage.setItem(INTENT_KEY, intent)
+      else window.localStorage.removeItem(INTENT_KEY)
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [])
+
+  const clockOut = useCallback((receipt: ShutdownReceiptData) => {
+    setShutdownOpen(false)
+    setOffClockReceipt(receipt)
+    setOffClock(true)
+    try {
+      window.localStorage.setItem(OFF_CLOCK_KEY, JSON.stringify({ open: true, receipt }))
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [])
+
+  const dismissOffClock = useCallback(() => {
+    setOffClock(false)
+    try {
+      window.localStorage.removeItem(OFF_CLOCK_KEY)
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [])
 
   function clearSessionState() {
     if (pendingDelete.current) {
@@ -316,6 +487,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       pendingDelete.current = null
     }
     boardSeq.current += 1
+    lastSyncedPathRef.current = null
+    resetRepository()
     setSessionState(null)
     setBoardsState([])
     setUsersState([])
@@ -324,14 +497,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setBoardState(null)
     confirmedBoardRef.current = null
     setActiveTaskId(null)
+    setCursorTaskId(null)
     setToasts([])
     setUndoBar(null)
     setTriageOpen(false)
+    setShutdownOpen(false)
+    setCaptureOpen(false)
+    setActiveTicket(null)
+    setKeycapEcho(null)
+    setOffClock(false)
   }
 
   function expireSession() {
     clearSessionState()
-    goRoute({ name: 'login' })
+    router.replace('/login')
     pushToast({ message: 'Your session ended. Sign in again.', tone: 'danger', duration: 4400 })
   }
 
@@ -353,6 +532,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // ------------------------------------------------------------------- loading
 
   async function loadBoard(boardId: string) {
+    if (!canFetchWorkspaceData()) return
     const seq = ++boardSeq.current
     setBoardLoading(true)
     try {
@@ -366,7 +546,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setBoardState(null)
       confirmedBoardRef.current = null
       if (!reportError(error, 'That board could not be loaded.')) {
-        goRoute({ name: 'dashboard' })
+        router.replace('/')
       }
     } finally {
       if (seq === boardSeq.current) setBoardLoading(false)
@@ -374,6 +554,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   async function refreshBoards() {
+    if (!canFetchWorkspaceData()) return
     try {
       setBoardsState(await getRepository().listBoards())
     } catch (error) {
@@ -382,6 +563,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   async function refreshUsers() {
+    if (!canFetchWorkspaceData()) return
     try {
       setUsersState(await getRepository().listUsers())
     } catch (error) {
@@ -390,7 +572,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   async function refreshToday() {
-    if (!sessionRef.current) return
+    if (!canFetchWorkspaceData()) return
     setTodayLoading(true)
     try {
       const payload = await getRepository().getToday({
@@ -406,15 +588,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  /** Today data feeds the dock summary, the Today view and the log popover; refresh after relevant writes. */
   function refreshTodayInBackground() {
-    if (todayRef.current) void refreshToday()
+    if (canFetchWorkspaceData() && todayRef.current) void refreshToday()
   }
 
   async function refreshBoard() {
+    if (!canFetchWorkspaceData()) return
     const current = boardRef.current
-    if (!current) return
-    if (pendingWrites.current > 0) return
+    if (!current || pendingWrites.current > 0) return
     const seq = boardSeq.current
     try {
       const next = await getRepository().getBoard(current.id)
@@ -434,8 +615,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const seqAtCommit = boardRef.current?.id === pending.boardId ? boardSeq.current : -1
     try {
       const result = await track(() => getRepository().deleteTask(pending.boardId, pending.task.id))
-      // Anything mutated after the commit started is already newer than this
-      // snapshot, so only adopt it when the board is still at the same point.
       if (seqAtCommit >= 0 && boardSeq.current === seqAtCommit) applyBoardResult(result, seqAtCommit)
       refreshTodayInBackground()
     } catch (error) {
@@ -480,55 +659,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // ------------------------------------------------------------------ routing
 
-  function goRoute(next: Route, options: { push?: boolean } = {}) {
-    const path = routeToPath(next)
-    if (typeof window !== 'undefined') {
-      const currentPath = window.location.pathname
-      if (options.push === false) {
-        // Already where the browser thinks we are (popstate).
-      } else if (currentPath !== path) {
-        window.history.pushState({}, '', path)
-      }
-    }
-    setRouteState(next)
-    setActiveTaskId(null)
-    setTriageOpen(false)
-    void commitPendingDelete()
-    if (next.name === 'board') {
-      if (boardRef.current?.id !== next.boardId) {
-        setFilters(EMPTY_FILTERS)
-        setBoardState(null)
-        confirmedBoardRef.current = null
-        void loadBoard(next.boardId)
-      }
-    } else {
-      boardSeq.current += 1
-      setBoardState(null)
-      confirmedBoardRef.current = null
-      setBoardLoading(false)
-    }
-    if (next.name === 'dashboard') {
-      void refreshBoards()
-      void refreshToday()
-    }
-    if (next.name === 'users') void refreshUsers()
-    if (next.name === 'today') void refreshToday()
-  }
+  const navigate = useCallback(
+    (next: Route) => {
+      setActiveTaskId(null)
+      setCursorTaskId(null)
+      setTriageOpen(false)
+      setShutdownOpen(false)
+      void commitPendingDelete()
+      router.push(routeToAppPath(next))
+    },
+    // commitPendingDelete reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [router],
+  )
 
-  function navigate(next: Route) {
-    goRoute(next)
-  }
-
-  function goBackToBoards() {
-    goRoute({ name: 'dashboard' })
-  }
+  const goBackToBoards = useCallback(() => navigate({ name: 'dashboard' }), [navigate])
 
   // --------------------------------------------------------------------- boot
 
   useEffect(() => {
     let cancelled = false
     const repo = getRepository()
-    const initial = routeFromPath(window.location.pathname)
+    const initial = routeFromPath(pathname)
 
     void (async () => {
       let workspaceStatus: WorkspaceStatus | null = null
@@ -551,9 +703,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         setSessionState(null)
-        const loginPath = routeToPath({ name: 'login' })
-        if (window.location.pathname !== loginPath) window.history.replaceState({}, '', loginPath)
-        setRouteState({ name: 'login' })
+        if (initial.name !== 'login') router.replace('/login')
         setReady(true)
         return
       }
@@ -578,46 +728,99 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setToday(todayPayload)
       }
 
-      let target: Route = initial.name === 'login' ? { name: 'dashboard' } : initial
-      if (target.name === 'board') {
+      if (initial.name === 'login') {
+        lastSyncedPathRef.current = '/'
+        router.replace('/')
+        setReady(true)
+        return
+      }
+
+      lastSyncedPathRef.current = routeToAppPath(initial)
+
+      if (initial.name === 'board') {
         const seq = ++boardSeq.current
         setBoardLoading(true)
         try {
-          const next = await repo.getBoard(target.boardId)
-          if (cancelled) return
-          if (seq !== boardSeq.current) return
+          const next = await repo.getBoard(initial.boardId)
+          if (cancelled || seq !== boardSeq.current) return
           confirmedBoardRef.current = next
           setBoardState(next)
         } catch {
           if (cancelled) return
-          target = { name: 'dashboard' }
+          lastSyncedPathRef.current = '/'
+          router.replace('/')
         } finally {
-          setBoardLoading(false)
+          if (!cancelled) setBoardLoading(false)
         }
       }
 
-      const path = routeToPath(target)
-      if (window.location.pathname !== path) window.history.replaceState({}, '', path)
-      setRouteState(target)
       setReady(true)
     })()
 
-    const onPopState = () => {
-      goRoute(routeFromPath(window.location.pathname), { push: false })
-    }
-    window.addEventListener('popstate', onPopState)
     return () => {
       cancelled = true
-      window.removeEventListener('popstate', onPopState)
     }
-    // Boot runs once; all helpers below read refs so the closure stays correct.
+    // Boot runs once on mount; route synchronization after boot runs in the effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Sync route-specific data whenever App Router pathname changes after boot.
+  useEffect(() => {
+    if (!ready) return
+    const currentRoute = routeFromPath(pathname)
+    const appPath = routeToAppPath(currentRoute)
+
+    if (status && !status.configured) return
+    if (!session) {
+      if (currentRoute.name !== 'login') router.replace('/login')
+      return
+    }
+    if (session.mustChangePassword) return
+
+    if (currentRoute.name === 'login') {
+      router.replace('/')
+      return
+    }
+
+    if (lastSyncedPathRef.current === appPath) return
+    lastSyncedPathRef.current = appPath
+
+    setActiveTaskId(null)
+    setCursorTaskId(null)
+    setTriageOpen(false)
+    setShutdownOpen(false)
+    void commitPendingDelete()
+
+    if (currentRoute.name === 'board') {
+      if (boardRef.current?.id !== currentRoute.boardId) {
+        setFilters(EMPTY_FILTERS)
+        setBoardState(null)
+        confirmedBoardRef.current = null
+        void loadBoard(currentRoute.boardId)
+      }
+    } else {
+      boardSeq.current += 1
+      setBoardState(null)
+      confirmedBoardRef.current = null
+      setBoardLoading(false)
+    }
+
+    if (currentRoute.name === 'dashboard') {
+      void refreshBoards()
+      void refreshToday()
+    } else if (currentRoute.name === 'today') {
+      void refreshToday()
+    } else if (currentRoute.name === 'users') {
+      void refreshUsers()
+    }
+    // Helpers read refs; only run on auth/path transitions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, pathname, session, status])
 
   // ------------------------------------------------------- freshness on refocus
 
   useEffect(() => {
-    if (!ready || !session || session.mustChangePassword) return
+    if (!ready || !session || session.mustChangePassword || route.name === 'login') return
     let last = 0
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return
@@ -635,9 +838,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-    // Helpers read refs, so re-registering when the session or read state changes is enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, session, refreshing])
+  }, [ready, session, route.name, refreshing])
 
   // ------------------------------------------------------------------- session
 
@@ -649,7 +851,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       return
     }
     await Promise.all([refreshUsers(), refreshBoards(), refreshToday()])
-    goRoute({ name: 'dashboard' })
+    lastSyncedPathRef.current = '/'
+    router.replace('/')
   }
 
   async function signOut() {
@@ -660,7 +863,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       // Clear local state even when the network call fails.
     }
     clearSessionState()
-    goRoute({ name: 'login' })
+    router.replace('/login')
   }
 
   async function changePassword(currentPassword: string, newPassword: string) {
@@ -669,7 +872,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setSessionState(updated)
     if (wasForced) {
       await Promise.all([refreshUsers(), refreshBoards(), refreshToday()])
-      goRoute({ name: 'dashboard' })
+      lastSyncedPathRef.current = '/'
+      router.replace('/')
     }
   }
 
@@ -729,10 +933,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const now = new Date().toISOString()
     const current = boardRef.current
     if (current?.id === boardId) {
-      setBoardState({ ...current, title, ...(accent !== undefined ? { accent } : null), updatedAt: now, updatedBy: actorId() })
+      setBoardState({
+        ...current,
+        title,
+        ...(accent !== undefined ? { accent } : null),
+        updatedAt: now,
+        updatedBy: actorId(),
+      })
     }
     setBoardsState(
-      boardsRef.current.map((item) => (item.id === boardId ? { ...item, title, ...(accent !== undefined ? { accent } : null) } : item)),
+      boardsRef.current.map((item) =>
+        item.id === boardId ? { ...item, title, ...(accent !== undefined ? { accent } : null) } : item,
+      ),
     )
     try {
       const updated = await track(() => getRepository().renameBoard(boardId, title, accent))
@@ -759,7 +971,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
       setBoardsState(
         boardsRef.current.map((item) =>
-          item.id === boardId ? { ...item, title: updated.title, accent: updated.accent, updatedAt: updated.updatedAt } : item,
+          item.id === boardId
+            ? { ...item, title: updated.title, accent: updated.accent, updatedAt: updated.updatedAt }
+            : item,
         ),
       )
     } catch (error) {
@@ -778,7 +992,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setBoardState(null)
       }
       if (routeRef.current.name === 'board' && routeRef.current.boardId === boardId) {
-        goRoute({ name: 'dashboard' })
+        router.push('/')
       }
       pushToast({ message: 'Board deleted.' })
     } catch (error) {
@@ -895,7 +1109,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     mutate: (current: BoardWithTasks) => BoardWithTasks,
     call: () => Promise<BoardWithTasks>,
     fallbackMessage: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const current = boardRef.current
     const matches = current !== null && current.id === boardId
     let seq = -1
@@ -911,14 +1125,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
     } catch (error) {
       reportError(error, fallbackMessage)
-      return
+      return false
     }
 
     try {
       const result = await track(call)
       if (seq >= 0) applyBoardResult(result, seq)
+      return true
     } catch (error) {
       handleBoardMutationFailure(error, boardId, seq, fallbackMessage)
+      return false
     }
   }
 
@@ -927,7 +1143,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       const result = await track(() => getRepository().createTask(input))
       if (seq >= 0) applyBoardResult(result.board, seq)
-      // Quick capture can add to a board that is not open; keep its summary and Today fresh.
       else syncBoardSummary(result.board)
       refreshTodayInBackground()
       return result.task
@@ -958,14 +1173,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     )
   }
 
+  function findTaskMeta(boardId: string, taskId: string): { title: string; boardTitle: string; duration: number; wasCompleted: boolean } | null {
+    if (boardRef.current?.id === boardId) {
+      const found = boardRef.current.tasks.find((item) => item.id === taskId)
+      if (found) {
+        return {
+          title: found.title,
+          boardTitle: boardRef.current.title,
+          duration: found.timeSpentSeconds ?? 0,
+          wasCompleted: found.completed,
+        }
+      }
+    }
+    const todayHit =
+      todayRef.current?.tasks.find((item) => item.boardId === boardId && item.id === taskId) ??
+      todayRef.current?.attachable.find((item) => item.boardId === boardId && item.id === taskId) ??
+      todayRef.current?.completedToday.find((item) => item.boardId === boardId && item.id === taskId)
+    if (todayHit) {
+      return {
+        title: todayHit.title,
+        boardTitle: todayHit.boardTitle,
+        duration: todayHit.timeSpentSeconds ?? 0,
+        wasCompleted: todayHit.completed,
+      }
+    }
+    return null
+  }
+
   async function setTaskCompleted(boardId: string, taskId: string, completed: boolean) {
+    const meta = findTaskMeta(boardId, taskId)
     const now = new Date().toISOString()
-    await runBoardMutation(
+    const ok = await runBoardMutation(
       boardId,
       (current) => setCompletedInBoard(current, taskId, completed, actorId(), now, createId('col')),
       () => getRepository().setTaskCompleted(boardId, taskId, completed),
       'That task could not be updated.',
     )
+    if (ok && completed && meta && !meta.wasCompleted) {
+      soundEngine.playCompleteTick(audioFlagRef.current)
+      recordRhythm({ tasksCompleted: 1 })
+      showTicket(
+        createSessionTicket({
+          taskTitle: meta.title,
+          boardTitle: meta.boardTitle,
+          durationSeconds: meta.duration,
+          mode: 'pomodoro',
+          kind: 'task_done',
+        }),
+      )
+    }
     refreshTodayInBackground()
   }
 
@@ -974,14 +1230,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       await setTaskCompleted(boardId, taskId, completed)
       return
     }
-    const seq = -1
+    const meta = findTaskMeta(boardId, taskId)
     try {
       const result = await track(() => getRepository().setTaskCompleted(boardId, taskId, completed))
       if (boardRef.current?.id === boardId) applyBoardResult(result, boardSeq.current)
       else syncBoardSummary(result)
+      if (completed && meta && !meta.wasCompleted) {
+        soundEngine.playCompleteTick(audioFlagRef.current)
+        recordRhythm({ tasksCompleted: 1 })
+        showTicket(
+          createSessionTicket({
+            taskTitle: meta.title,
+            boardTitle: meta.boardTitle,
+            durationSeconds: meta.duration,
+            mode: 'pomodoro',
+            kind: 'task_done',
+          }),
+        )
+      }
       refreshTodayInBackground()
     } catch (error) {
-      handleBoardMutationFailure(error, boardId, seq, 'That task could not be updated.')
+      handleBoardMutationFailure(error, boardId, -1, 'That task could not be updated.')
     }
   }
 
@@ -991,13 +1260,34 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     input: { addedSeconds: number; completedPomodoros: number },
   ) {
     const now = new Date().toISOString()
-    await runBoardMutation(
+    const ok = await runBoardMutation(
       boardId,
       (current) => logFocusSessionInBoard(current, taskId, input, actorId(), now),
       () => getRepository().logFocusSession(boardId, taskId, input),
       'That focus session could not be saved.',
     )
+    if (ok) {
+      recordRhythm({ focusSeconds: input.addedSeconds, pomodoros: input.completedPomodoros })
+    }
     refreshTodayInBackground()
+  }
+
+  function countOpenStarred(): number {
+    const seen = new Set<string>()
+    for (const task of todayRef.current?.tasks ?? []) {
+      if (!task.completed && task.isTodayFocus) seen.add(`${task.boardId}:${task.id}`)
+    }
+    for (const task of todayRef.current?.attachable ?? []) {
+      if (!task.completed && task.isTodayFocus) seen.add(`${task.boardId}:${task.id}`)
+    }
+    if (boardRef.current) {
+      for (const task of boardRef.current.tasks) {
+        const key = `${boardRef.current.id}:${task.id}`
+        if (!task.completed && task.isTodayFocus) seen.add(key)
+        else if (task.completed || !task.isTodayFocus) seen.delete(key)
+      }
+    }
+    return seen.size
   }
 
   function patchTodayFocus(boardId: string, taskId: string, isTodayFocus: boolean) {
@@ -1016,21 +1306,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       tasks = tasks
         .filter((task) => {
           if (!matches(task)) return true
-          const stillListed =
-            (task.dueDate !== null && task.dueDate <= current.day) || task.scheduledDate === current.day
-          return stillListed
+          return (task.dueDate !== null && task.dueDate <= current.day) || task.scheduledDate === current.day
         })
         .map((task) => (matches(task) ? { ...task, isTodayFocus: false } : task))
     }
-    const attachable = current.attachable.map((task) =>
-      matches(task) ? { ...task, isTodayFocus } : task,
-    )
+    const attachable = current.attachable.map((task) => (matches(task) ? { ...task, isTodayFocus } : task))
     const next: TodayPayload = { ...current, tasks, attachable }
     todayRef.current = next
     setToday(next)
   }
 
   async function toggleTodayFocus(boardId: string, taskId: string, isTodayFocus: boolean) {
+    if (isTodayFocus) {
+      const existing =
+        (boardRef.current?.id === boardId && boardRef.current.tasks.find((t) => t.id === taskId)?.isTodayFocus) ||
+        todayRef.current?.tasks.find((t) => t.boardId === boardId && t.id === taskId)?.isTodayFocus ||
+        todayRef.current?.attachable.find((t) => t.boardId === boardId && t.id === taskId)?.isTodayFocus
+      if (!existing && countOpenStarred() >= MAX_FOCUS_STARS) {
+        pushToast({
+          message: `Today’s Focus holds up to ${MAX_FOCUS_STARS} tasks.`,
+          detail: 'Unpin one slot first.',
+          duration: 3200,
+        })
+        return
+      }
+    }
     patchTodayFocus(boardId, taskId, isTodayFocus)
     const now = new Date().toISOString()
     await runBoardMutation(
@@ -1069,7 +1369,46 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     refreshTodayInBackground()
   }
 
+  function patchTodayClearSchedule(boardId: string, taskId: string) {
+    const current = todayRef.current
+    if (!current) return
+    const matches = (task: { boardId: string; id: string }) => task.boardId === boardId && task.id === taskId
+    const strip = <T extends { scheduledDate?: string; scheduledStartMinute?: number; scheduledDurationMinutes?: number }>(
+      task: T,
+    ): T => {
+      const next = { ...task }
+      delete next.scheduledDate
+      delete next.scheduledStartMinute
+      delete next.scheduledDurationMinutes
+      return next
+    }
+    const tasks = current.tasks
+      .map((task) => (matches(task) ? strip(task) : task))
+      .filter((task) => {
+        if (!matches(task)) return true
+        const dueTodayOrOverdue = task.dueDate !== null && task.dueDate <= current.day
+        return Boolean(task.isTodayFocus) || dueTodayOrOverdue || task.completed
+      })
+    const attachable = current.attachable.map((task) => (matches(task) ? strip(task) : task))
+    const next: TodayPayload = { ...current, tasks, attachable }
+    todayRef.current = next
+    setToday(next)
+  }
+
+  async function clearSchedule(boardId: string, taskId: string) {
+    patchTodayClearSchedule(boardId, taskId)
+    const now = new Date().toISOString()
+    await runBoardMutation(
+      boardId,
+      (current) => clearScheduleInBoard(current, taskId, actorId(), now),
+      () => getRepository().clearSchedule(boardId, taskId),
+      'That block could not be removed.',
+    )
+    refreshTodayInBackground()
+  }
+
   function openTriage() {
+    if (!canFetchWorkspaceData()) return
     setTriageOpen(true)
     void refreshToday()
   }
@@ -1078,13 +1417,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setTriageOpen(false)
   }
 
+  function openShutdown() {
+    if (!canFetchWorkspaceData()) return
+    setShutdownOpen(true)
+    void refreshToday()
+  }
+
+  function closeShutdown() {
+    setShutdownOpen(false)
+  }
+
   function deleteTask(boardId: string, taskId: string) {
     const current = boardRef.current
     if (!current || current.id !== boardId) return
     const task = current.tasks.find((candidate) => candidate.id === taskId)
     if (!task) return
 
-    // A new delete finalises the previous soft delete immediately.
     void commitPendingDelete()
 
     const snapshot: Task = { ...task, tags: [...task.tags] }
@@ -1095,6 +1443,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setBoardState(stamped)
     syncBoardSummary(stamped)
     setActiveTaskId((openId) => (openId === taskId ? null : openId))
+    setCursorTaskId((cur) => (cur === taskId ? null : cur))
 
     const toastId = createId('toast')
     const timer = setTimeout(() => {
@@ -1117,6 +1466,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   async function refreshAll() {
+    if (!canFetchWorkspaceData()) return
     setRefreshing(true)
     try {
       await commitPendingDelete()
@@ -1187,6 +1537,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     closeTask,
     quickAdd,
     requestQuickAdd,
+    captureOpen,
+    setCaptureOpen,
+    cursorTaskId,
+    setCursorTaskId,
     createTask,
     updateTask,
     moveTask,
@@ -1196,9 +1550,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     logFocusSession,
     toggleTodayFocus,
     scheduleTask,
+    clearSchedule,
     triageOpen,
     openTriage,
     closeTriage,
+    shutdownOpen,
+    openShutdown,
+    closeShutdown,
+    tomorrowIntent,
+    setTomorrowIntent,
+    offClock,
+    offClockReceipt,
+    clockOut,
+    dismissOffClock,
+    rhythmHistory,
+    recordRhythm,
+    activeTicket,
+    showTicket,
+    dismissTicket,
+    keycapEcho,
+    echoKey,
+    keycapHudEnabled,
+    setKeycapHudEnabled,
     addColumn,
     renameColumn,
     moveColumn,

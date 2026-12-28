@@ -46,23 +46,29 @@ export function LoginView() {
   }
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center bg-canvas px-4 py-10">
-      <div className="absolute right-3 top-3">
-        <ThemeToggle />
+    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center px-4 py-10">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle compact />
       </div>
 
-      <div className="w-full max-w-[360px]">
+      <div className="w-full max-w-[368px]">
         <div
-          className={cn('rounded-dialog border border-line bg-surface px-6 py-7', nudging && 'nudge')}
+          className={cn(
+            'card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal',
+            nudging && 'animate-lab-shake',
+          )}
           onAnimationEnd={() => setNudging(false)}
         >
-          <p className="flex items-center gap-1.5 font-mono text-title font-medium tracking-[-0.02em] text-ink">
-            <span>lab</span>
-            <span className="text-muted">/</span>
-            <span>todo</span>
-          </p>
+          <div className="flex items-baseline justify-between">
+            <p className="flex items-center gap-1 font-mono text-[16px] font-semibold tracking-[-0.02em] text-ink">
+              <span>lab</span>
+              <span className="font-normal text-muted">/</span>
+              <span>todo</span>
+            </p>
+            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">private</span>
+          </div>
 
-          <form onSubmit={handleSubmit} noValidate className="mt-7 flex flex-col gap-4">
+          <form onSubmit={handleSubmit} noValidate className="mt-6 flex flex-col gap-4">
             <Field label="Username" htmlFor={usernameId}>
               <input
                 id={usernameId}
@@ -94,25 +100,26 @@ export function LoginView() {
 
             <div aria-live="assertive">
               {error ? (
-                <p role="alert" className="text-ui text-danger">
+                <p role="alert" className="text-[12px] font-medium text-danger">
                   {error}
                 </p>
               ) : null}
             </div>
 
-            <Button type="submit" variant="primary" className="w-full" disabled={submitting}>
+            <Button type="submit" variant="primary" className="lab-press w-full" disabled={submitting}>
               {submitting ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
               {submitting ? 'Signing in…' : 'Sign In'}
             </Button>
           </form>
         </div>
 
+        {/* Dev-only login hint guard: strictly rendered only when server exposes status.devLogin */}
         {status?.devLogin ? (
-          <p className="mt-4 text-center font-mono text-meta text-muted">
+          <p className="mt-4 text-center font-mono text-[11px] text-dim">
             local dev storage · {status.devLogin.username} / {status.devLogin.password}
           </p>
         ) : (
-          <p className="mt-4 text-center font-mono text-meta text-muted">Private workspace · access by invitation</p>
+          <p className="mt-4 text-center font-mono text-[11px] text-dim">Private workspace · access by invitation</p>
         )}
       </div>
     </main>

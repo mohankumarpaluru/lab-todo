@@ -26,14 +26,15 @@ export async function GET(request: Request, context: RouteContext) {
     const auth = await requireAuth(request)
     const boardId = idSchema.parse((await context.params).id)
     const payload = await getBoardForUser(auth.user, boardId)
+    const scopedEtag = `${payload.sha}:${auth.user.id}:${payload.access}`
 
     const ifNoneMatch = request.headers.get('if-none-match')
-    if (ifNoneMatch && normalizeEtag(ifNoneMatch) === payload.sha) {
-      return notModifiedResponse(payload.sha)
+    if (ifNoneMatch && normalizeEtag(ifNoneMatch) === scopedEtag) {
+      return notModifiedResponse(scopedEtag)
     }
 
     return jsonResponse(payload, {
-      headers: { ...(sessionHeaders(auth) ?? {}), ETag: `"${payload.sha}"` },
+      headers: { ...(sessionHeaders(auth) ?? {}), ETag: `"${scopedEtag}"` },
     })
   })
 }

@@ -64,3 +64,57 @@ export function findNextFreeSlot(
   }
   return start
 }
+
+export interface PositionedRunwayBlock<T extends RunwayBlock> {
+  item: T
+  lane: number
+  laneCount: number
+}
+
+/** Assigns side-by-side lanes when timeblocks overlap on the Day Runway. */
+export function layoutOverlappingBlocks<T extends RunwayBlock>(blocks: T[]): PositionedRunwayBlock<T>[] {
+  const sorted = [...blocks].sort(
+    (a, b) =>
+      a.scheduledStartMinute - b.scheduledStartMinute || b.scheduledDurationMinutes - a.scheduledDurationMinutes,
+  )
+  const results: PositionedRunwayBlock<T>[] = []
+  let cluster: T[] = []
+  let clusterEnd = -1
+
+  const flushCluster = () => {
+    if (cluster.length === 0) return
+    const laneEnds: number[] = []
+    const assigned: Array<{ item: T; lane: number }> = []
+    for (const item of cluster) {
+      let laneIdx = laneEnds.findIndex((end) => end <= item.scheduledStartMinute)
+      const end = item.scheduledStartMinute + item.scheduledDurationMinutes
+      if (laneIdx === -1) {
+        laneIdx = laneEnds.length
+        laneEnds.push(end)
+      } else {
+        laneEnds[laneIdx] = end
+      }
+      assigned.push({ item, lane: laneIdx })
+    }
+    const laneCount = Math.max(1, laneEnds.length)
+    for (const entry of assigned) {
+      results.push({ item: entry.item, lane: entry.lane, laneCount })
+    }
+    cluster = []
+    clusterEnd = -1
+  }
+
+  for (const item of sorted) {
+    const end = item.scheduledStartMinute + item.scheduledDurationMinutes
+    if (cluster.length === 0 || item.scheduledStartMinute < clusterEnd) {
+      cluster.push(item)
+      clusterEnd = Math.max(clusterEnd, end)
+    } else {
+      flushCluster()
+      cluster.push(item)
+      clusterEnd = end
+    }
+  }
+  flushCluster()
+  return results
+}

@@ -66,6 +66,7 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
   private readonly shas = new Map<string, string>()
+  private readonly etags = new Map<string, string>()
   private readonly boards = new Map<string, BoardWithTasks>()
   private readonly queues = new Map<string, Promise<void>>()
 
@@ -110,13 +111,15 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     }
   }
 
-  private acceptBoard(payload: BoardPayload): BoardWithTasks {
+  private acceptBoard(payload: BoardPayload, etagHeader?: string | null): BoardWithTasks {
     const board: BoardWithTasks = {
       ...payload.board,
       ...(payload.access ? { access: payload.access } : null),
       sizeWarning: payload.sizeWarning ?? payload.board.sizeWarning ?? null,
     }
     this.shas.set(board.id, payload.sha)
+    if (etagHeader) this.etags.set(board.id, etagHeader.trim().replace(/^W\//, '').replace(/^"|"$/g, ''))
+    else this.etags.delete(board.id)
     this.boards.set(board.id, board)
     return board
   }
@@ -257,15 +260,15 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     if (!data || !data.board || typeof data.sha !== 'string') {
       throw new WorkspaceError('That board could not be loaded.')
     }
-    return { notModified: false, board: this.acceptBoard(data as unknown as BoardPayload) }
+    return { notModified: false, board: this.acceptBoard(data as unknown as BoardPayload, res.headers.get('etag')) }
   }
 
   async getBoard(boardId: string): Promise<BoardWithTasks> {
     return this.enqueue(boardId, async () => {
-      const knownSha = this.shas.get(boardId)
+      const knownEtag = this.etags.get(boardId)
       const cached = this.boards.get(boardId)
-      if (knownSha && cached) {
-        const result = await this.fetchBoard(boardId, knownSha)
+      if (knownEtag && cached) {
+        const result = await this.fetchBoard(boardId, knownEtag)
         if (result.notModified) return this.boards.get(boardId) ?? cached
         return result.board
       }
@@ -474,6 +477,10 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
         scheduledDurationMinutes: schedule.scheduledDurationMinutes,
       })
     ).board
+  }
+
+  async clearSchedule(boardId: string, taskId: string): Promise<BoardWithTasks> {
+    return (await this.mutateOp(boardId, { type: 'clearSchedule', taskId })).board
   }
 
   // --------------------------------------------------------------------- today

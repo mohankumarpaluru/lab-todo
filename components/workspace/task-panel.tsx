@@ -10,10 +10,13 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDown, Star, Trash2, X } from 'lucide-react'
+import { ChevronDown, Play, Star, Trash2, X } from 'lucide-react'
+import { resolveAccent } from '@/lib/workspace/accents'
+import { checklistProgress, toggleChecklistItem } from '@/lib/workspace/checklist'
 import { formatDateTime, formatDueDate, formatDuration } from '@/lib/workspace/dates'
 import { PRIORITIES, PRIORITY_LABEL, type Priority, type Task, type TaskPatch } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
+import { useFocus } from './focus/focus-provider'
 import { MarkdownContent } from './markdown-content'
 import { IconButton } from './ui/button'
 import { PriorityMark, TagPill, tagTintClass } from './ui/bits'
@@ -94,6 +97,7 @@ export function TaskPanel() {
     closeTask,
   } = useWorkspace()
   const canEdit = permissions.canEditTasks
+  const focus = useFocus()
   const isMobile = useMediaQuery('(max-width: 767px)')
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -188,7 +192,7 @@ export function TaskPanel() {
     setTitle(task.title)
     setDescription(task.description)
     draftRef.current = { title: task.title, description: task.description }
-    setTab('write')
+    setTab(checklistProgress(task.description).total > 0 ? 'preview' : 'write')
     setTitleError(null)
     setTagDraft('')
     setTagError(null)
@@ -297,6 +301,34 @@ export function TaskPanel() {
     closeTask()
   }
 
+  function handleToggleChecklist(index: number) {
+    if (!task || !boardId || !canEdit) return
+    const next = toggleChecklistItem(description, index)
+    if (next === description) return
+    setDescription(next)
+    draftRef.current = { ...draftRef.current, description: next }
+    markLoadedSaved({ description: next })
+    void updateTask(boardId, task.id, { description: next })
+  }
+
+  function handleStartFocus() {
+    if (!task || !board) return
+    if (canEdit) {
+      focus.startWithTask({
+        boardId: board.id,
+        taskId: task.id,
+        title: task.title,
+        boardTitle: board.title,
+        accent: resolveAccent(board.accent),
+        editable: true,
+      })
+    } else if (focus.state.status !== 'running') {
+      focus.start()
+    }
+    closeTask()
+    focus.openStage()
+  }
+
   const nameOf = (id: string) => users.find((user) => user.id === id)?.displayName ?? 'Unknown user'
   const column = board && task ? board.columns.find((candidate) => candidate.id === task.columnId) : undefined
 
@@ -332,9 +364,20 @@ export function TaskPanel() {
                 <span className="truncate">{column?.title ?? 'Task'}</span>
               </span>
               <div className="flex shrink-0 items-center gap-1">
-                <span className="mr-1 font-mono text-meta tabular-nums text-muted" aria-live="polite">
-                  {canEdit ? (saveState === 'saving' ? 'Saving…' : 'Saved') : 'Read only'}
+                <span className="mr-1 font-mono text-[11px] tabular-nums text-dim" aria-live="polite">
+                  {canEdit ? (saveState === 'saving' ? 'SAVING' : 'SAVED') : 'READ-ONLY'}
                 </span>
+                {!task.completed ? (
+                  <button
+                    type="button"
+                    onClick={handleStartFocus}
+                    className="lab-press inline-flex h-7 items-center gap-1 rounded-[7px] border border-line bg-recessed px-2 font-mono text-[11px] font-medium text-ink transition-colors hover:border-accent/60"
+                    title={canEdit ? 'Start focus session on this task' : 'Start local focus timer'}
+                  >
+                    <Play className="size-3 text-accent" fill="currentColor" aria-hidden="true" />
+                    Focus
+                  </button>
+                ) : null}
                 {canEdit ? (
                   <IconButton label="Delete task" tone="danger" onClick={handleDelete}>
                     <Trash2 className="size-4" aria-hidden="true" />
@@ -401,8 +444,10 @@ export function TaskPanel() {
                     className="field min-h-[96px] text-body leading-relaxed"
                   />
                 ) : description.trim() ? (
-                  <div className="md">
-                    <MarkdownContent>{description}</MarkdownContent>
+                  <div className="md rounded-[8px] border border-line bg-recessed/50 p-3">
+                    <MarkdownContent onToggleChecklistItem={canEdit ? handleToggleChecklist : undefined}>
+                      {description}
+                    </MarkdownContent>
                   </div>
                 ) : (
                   <p className="text-ui text-muted">{canEdit ? 'Nothing to preview yet.' : 'No description.'}</p>

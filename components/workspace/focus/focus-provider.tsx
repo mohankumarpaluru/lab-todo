@@ -1,13 +1,15 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { playIntervalChime, playTactileClick } from '@/lib/workspace/audio'
 import { formatClock, formatDuration } from '@/lib/workspace/dates'
+import { createSessionTicket } from '@/lib/workspace/focus-rhythm'
+import { soundEngine, ZERO_SOUND_MIXER, type SoundMixerState } from '@/lib/workspace/sound-engine'
 import type { BoardAccent } from '@/lib/workspace/types'
 import { useWorkspace } from '../workspace-provider'
 
 const STORAGE_KEY = 'lab-todo:focus'
 const AUDIO_KEY = 'lab-todo:focus-audio'
+const MIXER_KEY = 'lab-todo:sound-mixer'
 const LOG_AFTER_SECONDS = 60
 
 export type FocusMode = 'pomodoro' | 'stopwatch'
@@ -27,7 +29,6 @@ export const FOCUS_PRESETS: FocusPresetOption[] = [
   { id: 'sprint', label: '15 / 3 Sprint', focusMinutes: 15, breakMinutes: 3 },
 ]
 
-/** Snapshot of the task a timer is attached to, so the dock can render it after a reload. */
 export interface FocusAttachment {
   boardId: string
   taskId: string
@@ -44,15 +45,12 @@ export interface PersistedFocusState {
   presetId: FocusPresetId
   focusMinutes: number
   breakMinutes: number
-  /** Completed focus intervals in the current four-pomodoro cycle (0–3). */
   cycleCount: number
   autoAdvance: boolean
+  sessionLabel: string | null
   attachment: FocusAttachment | null
-  /** Seconds banked before the current running segment. */
   bankedSeconds: number
-  /** Seconds already dispatched to the board for this interval. */
   loggedSeconds: number
-  /** Epoch ms when the current running segment began; null unless running. */
   segmentStartedAt: number | null
 }
 
@@ -65,6 +63,7 @@ const INITIAL: PersistedFocusState = {
   breakMinutes: 5,
   cycleCount: 0,
   autoAdvance: true,
+  sessionLabel: null,
   attachment: null,
   bankedSeconds: 0,
   loggedSeconds: 0,
@@ -84,11 +83,7 @@ function clampMinutes(value: unknown, min: number, max: number, fallback: number
 function readAttachment(value: unknown): FocusAttachment | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (
-    typeof record.boardId !== 'string' ||
-    typeof record.taskId !== 'string' ||
-    typeof record.title !== 'string'
-  ) {
+  if (typeof record.boardId !== 'string' || typeof record.taskId !== 'string' || typeof record.title !== 'string') {
     return null
   }
   const accents: BoardAccent[] = ['terracotta', 'cobalt', 'sage', 'ochre', 'plum', 'slate']
@@ -110,7 +105,9 @@ function sanitizeState(value: unknown): PersistedFocusState | null {
   const mode: FocusMode = record.mode === 'stopwatch' ? 'stopwatch' : 'pomodoro'
   const phase: FocusPhase = record.phase === 'break' ? 'break' : 'focus'
   const presetId: FocusPresetId =
-    record.presetId === 'deep' || record.presetId === 'sprint' || record.presetId === 'custom' ? record.presetId : 'classic'
+    record.presetId === 'deep' || record.presetId === 'sprint' || record.presetId === 'custom'
+      ? record.presetId
+      : 'classic'
   const segmentStartedAt =
     typeof record.segmentStartedAt === 'number' && Number.isFinite(record.segmentStartedAt)
       ? record.segmentStartedAt
@@ -124,6 +121,7 @@ function sanitizeState(value: unknown): PersistedFocusState | null {
     breakMinutes: clampMinutes(record.breakMinutes, 1, 90, 5),
     cycleCount: clampMinutes(record.cycleCount, 0, 3, 0),
     autoAdvance: record.autoAdvance !== false,
+    sessionLabel: typeof record.sessionLabel === 'string' ? record.sessionLabel.slice(0, 120) : null,
     attachment: readAttachment(record.attachment),
     bankedSeconds:
       typeof record.bankedSeconds === 'number' && Number.isFinite(record.bankedSeconds)
@@ -137,24 +135,34 @@ function sanitizeState(value: unknown): PersistedFocusState | null {
   }
 }
 
+function sanitizeMixer(value: unknown): SoundMixerState {
+  if (!value || typeof value !== 'object') return ZERO_SOUND_MIXER
+  const rec = value as Record<string, unknown>
+  const clamp = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0)
+  return {
+    brownNoise: clamp(rec.brownNoise),
+    softRain: clamp(rec.softRain),
+    deepHum: clamp(rec.deepHum),
+  }
+}
+
 export interface FocusContextValue {
   state: PersistedFocusState
-  /** Wall clock used for the live derived readouts. */
   now: number
   elapsedSeconds: number
-  /** Pomodoro: seconds remaining. Stopwatch: seconds elapsed. */
   displaySeconds: number
   display: string
-  /** 0–1 progress for the ring and dial arc. */
   progress: number
   phaseDurationSeconds: number
-  /** True while a timer is running/paused or a task is attached. */
   active: boolean
   stageOpen: boolean
   openStage: () => void
   closeStage: () => void
   audioEnabled: boolean
   setAudioEnabled: (enabled: boolean) => void
+  soundMixer: SoundMixerState
+  setSoundMixer: (next: SoundMixerState) => void
+  resetSoundMixer: () => void
   start: () => void
   pause: () => void
   toggle: () => void
@@ -167,8 +175,8 @@ export interface FocusContextValue {
   setAutoAdvance: (value: boolean) => void
   attachTask: (task: FocusAttachment) => void
   startWithTask: (task: FocusAttachment) => void
-  /** Starts a Pomodoro focused on `task` whose interval matches a scheduled block's length. */
   startScheduled: (task: FocusAttachment, focusMinutes: number) => void
+  startDirectTimer: (minutes: number, label: string) => void
   detachTask: () => void
   completeAttached: () => Promise<void>
 }
@@ -184,9 +192,10 @@ export function useFocus(): FocusContextValue {
 export function FocusProvider({ children }: { children: ReactNode }) {
   const workspace = useWorkspace()
   const [state, setState] = useState<PersistedFocusState>(INITIAL)
-  const [now, setNow] = useState<number>(() => Date.now())
+  const [now, setNow] = useState<number>(0)
   const [hydrated, setHydrated] = useState(false)
   const [audioEnabled, setAudioEnabledState] = useState(false)
+  const [soundMixer, setSoundMixerState] = useState<SoundMixerState>(ZERO_SOUND_MIXER)
   const [stageOpen, setStageOpen] = useState(false)
 
   const stateRef = useRef<PersistedFocusState>(INITIAL)
@@ -195,16 +204,18 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const logRef = useRef(workspace.logFocusSession)
   const completeRef = useRef(workspace.setTaskCompletedAnywhere)
   const toastRef = useRef(workspace.pushToast)
+  const ticketRef = useRef(workspace.showTicket)
+  const rhythmRef = useRef(workspace.recordRhythm)
   logRef.current = workspace.logFocusSession
   completeRef.current = workspace.setTaskCompletedAnywhere
   toastRef.current = workspace.pushToast
+  ticketRef.current = workspace.showTicket
+  rhythmRef.current = workspace.recordRhythm
 
   const updateState = useCallback((next: PersistedFocusState) => {
     stateRef.current = next
     setState(next)
   }, [])
-
-  // ------------------------------------------------------------------ hydration
 
   useEffect(() => {
     let restored: PersistedFocusState | null = null
@@ -215,6 +226,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       restored = null
     }
     if (restored) updateState(restored)
+
     let audio = false
     try {
       audio = window.localStorage.getItem(AUDIO_KEY) === 'on'
@@ -223,6 +235,14 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     }
     audioRef.current = audio
     setAudioEnabledState(audio)
+
+    try {
+      const rawMixer = window.localStorage.getItem(MIXER_KEY)
+      if (rawMixer) setSoundMixerState(sanitizeMixer(JSON.parse(rawMixer)))
+    } catch {
+      // Ignore storage failures.
+    }
+
     setNow(Date.now())
     setHydrated(true)
   }, [updateState])
@@ -232,11 +252,19 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
     } catch {
-      // Storage can be unavailable (private mode); the timer still runs in memory.
+      // Ignore storage failures.
     }
   }, [state, hydrated])
 
-  // --------------------------------------------------------------------- ticking
+  useEffect(() => {
+    if (!hydrated) return
+    try {
+      window.localStorage.setItem(MIXER_KEY, JSON.stringify(soundMixer))
+    } catch {
+      // Ignore storage failures.
+    }
+    soundEngine.applyMixer(soundMixer, audioEnabled)
+  }, [soundMixer, audioEnabled, hydrated])
 
   useEffect(() => {
     if (state.status !== 'running') return
@@ -245,25 +273,34 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id)
   }, [state.status])
 
-  // ------------------------------------------------------------------- dispatch
+  // Silence live synth on sign-out so audio never leaks into login screen.
+  useEffect(() => {
+    if (!workspace.session) {
+      soundEngine.applyMixer(ZERO_SOUND_MIXER, false)
+      setStageOpen(false)
+    }
+  }, [workspace.session])
 
   const dispatchFocus = useCallback(
     (attachment: FocusAttachment | null, addedSeconds: number, completedPomodoros: number) => {
-      if (!attachment || !attachment.editable) return
       if (addedSeconds <= 0 && completedPomodoros <= 0) return
-      void logRef.current(attachment.boardId, attachment.taskId, {
-        addedSeconds: Math.max(1, Math.round(addedSeconds)),
-        completedPomodoros,
-      })
+      const rounded = Math.max(1, Math.round(addedSeconds))
+      if (attachment && attachment.editable) {
+        void logRef.current(attachment.boardId, attachment.taskId, {
+          addedSeconds: rounded,
+          completedPomodoros,
+        })
+      } else {
+        // Free-form or viewer focus stays strictly local (zero API writes!).
+        rhythmRef.current({ focusSeconds: rounded, pomodoros: completedPomodoros })
+      }
     },
     [],
   )
 
-  /** Logs focus time accrued since the last dispatch when a focus interval is paused, skipped or reset. */
   const logOnStop = useCallback(
     (current: PersistedFocusState, elapsedNow: number): number => {
       if (current.mode === 'pomodoro' && current.phase === 'break') return current.loggedSeconds
-      if (!current.attachment || !current.attachment.editable) return current.loggedSeconds
       const delta = Math.floor(elapsedNow) - current.loggedSeconds
       if (delta >= 1 && elapsedNow >= LOG_AFTER_SECONDS) {
         dispatchFocus(current.attachment, delta, 0)
@@ -283,8 +320,16 @@ export function FocusProvider({ children }: { children: ReactNode }) {
 
     if (current.phase === 'focus') {
       const delta = Math.max(0, Math.floor(duration) - current.loggedSeconds)
-      // A finished pomodoro always counts once, even if pauses already logged every second.
       dispatchFocus(current.attachment, Math.max(1, delta), 1)
+      ticketRef.current(
+        createSessionTicket({
+          taskTitle: current.attachment?.title ?? current.sessionLabel ?? 'Focus session',
+          boardTitle: current.attachment?.boardTitle ?? 'Free focus',
+          durationSeconds: duration,
+          mode: 'pomodoro',
+          kind: 'focus_block',
+        }),
+      )
       const auto = current.autoAdvance
       updateState({
         ...current,
@@ -306,7 +351,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
         segmentStartedAt: auto ? Date.now() : null,
       })
     }
-    if (audioRef.current) playIntervalChime()
+    soundEngine.playChime(audioRef.current)
     finishingRef.current = false
   }, [dispatchFocus, updateState])
 
@@ -316,8 +361,6 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     if (elapsedFor(state, now) >= duration) finishPomodoroInterval()
   }, [state, now, finishPomodoroInterval])
 
-  // -------------------------------------------------------------------- actions
-
   const idleFrom = (current: PersistedFocusState): PersistedFocusState => ({
     ...current,
     status: 'idle',
@@ -325,6 +368,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     bankedSeconds: 0,
     loggedSeconds: 0,
     segmentStartedAt: null,
+    sessionLabel: null,
     attachment: null,
     cycleCount: 0,
   })
@@ -333,7 +377,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     const current = stateRef.current
     if (current.status === 'running') return
     updateState({ ...current, status: 'running', segmentStartedAt: Date.now() })
-    if (audioRef.current) playTactileClick()
+    soundEngine.playDetent(audioRef.current)
   }, [updateState])
 
   const pause = useCallback(() => {
@@ -342,7 +386,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     const elapsedNow = elapsedFor(current, Date.now())
     const loggedSeconds = logOnStop(current, elapsedNow)
     updateState({ ...current, status: 'paused', bankedSeconds: elapsedNow, loggedSeconds, segmentStartedAt: null })
-    if (audioRef.current) playTactileClick()
+    soundEngine.playDetent(audioRef.current)
   }, [logOnStop, updateState])
 
   const toggle = useCallback(() => {
@@ -354,14 +398,13 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     const current = stateRef.current
     const elapsedNow = elapsedFor(current, Date.now())
     if (elapsedNow < 1 && current.status !== 'running') {
-      // Reset at zero exits the session so the dock can return to idle.
       updateState(idleFrom(current))
       setStageOpen(false)
       return
     }
     logOnStop(current, elapsedNow)
     updateState({ ...current, status: 'paused', bankedSeconds: 0, loggedSeconds: 0, segmentStartedAt: null })
-    if (audioRef.current) playTactileClick()
+    soundEngine.playDetent(audioRef.current)
   }, [logOnStop, updateState])
 
   const skip = useCallback(() => {
@@ -377,7 +420,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     } else {
       updateState({ ...current, phase: 'focus', status: 'paused', bankedSeconds: 0, loggedSeconds: 0, segmentStartedAt: null })
     }
-    if (audioRef.current) playTactileClick()
+    soundEngine.playDetent(audioRef.current)
   }, [logOnStop, updateState])
 
   const endSession = useCallback(() => {
@@ -385,10 +428,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     logOnStop(current, elapsedFor(current, Date.now()))
     updateState(idleFrom(current))
     setStageOpen(false)
-    if (audioRef.current) playTactileClick()
+    soundEngine.playDetent(audioRef.current)
   }, [logOnStop, updateState])
 
-  /** Stops any running interval (logging qualifying focus time) and returns interval fields to zero. */
   const settledInterval = (current: PersistedFocusState) => {
     if (current.status !== 'idle') logOnStop(current, elapsedFor(current, Date.now()))
     return {
@@ -406,9 +448,8 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       if (current.mode === mode) return
       const settled = settledInterval(current)
       updateState({ ...current, ...settled, mode })
-      if (audioRef.current) playTactileClick()
+      soundEngine.playDetent(audioRef.current)
     },
-    // settledInterval only reads refs through its arguments.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [logOnStop, updateState],
   )
@@ -430,7 +471,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
         focusMinutes: preset.focusMinutes,
         breakMinutes: preset.breakMinutes,
       })
-      if (audioRef.current) playTactileClick()
+      soundEngine.playDetent(audioRef.current)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [logOnStop, updateState],
@@ -439,14 +480,12 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const setCustomMinutes = useCallback(
     (focusMinutes: number, breakMinutes: number) => {
       const current = stateRef.current
-      const nextFocus = clampMinutes(focusMinutes, 1, 180, current.focusMinutes)
-      const nextBreak = clampMinutes(breakMinutes, 1, 90, current.breakMinutes)
       updateState({
         ...current,
         ...settledInterval(current),
         presetId: 'custom',
-        focusMinutes: nextFocus,
-        breakMinutes: nextBreak,
+        focusMinutes: clampMinutes(focusMinutes, 1, 180, current.focusMinutes),
+        breakMinutes: clampMinutes(breakMinutes, 1, 90, current.breakMinutes),
       })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -454,9 +493,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   )
 
   const setAutoAdvance = useCallback(
-    (value: boolean) => {
-      updateState({ ...stateRef.current, autoAdvance: value })
-    },
+    (value: boolean) => updateState({ ...stateRef.current, autoAdvance: value }),
     [updateState],
   )
 
@@ -464,9 +501,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     (task: FocusAttachment) => {
       const current = stateRef.current
       if (current.status === 'idle') {
-        updateState({ ...current, attachment: task, status: 'running', segmentStartedAt: Date.now() })
+        updateState({ ...current, attachment: task, sessionLabel: null, status: 'running', segmentStartedAt: Date.now() })
       } else {
-        updateState({ ...current, attachment: task })
+        updateState({ ...current, attachment: task, sessionLabel: null })
       }
     },
     [updateState],
@@ -481,14 +518,14 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       updateState({
         ...current,
         attachment: task,
-        mode: current.mode,
+        sessionLabel: null,
         phase: 'focus',
         bankedSeconds: 0,
         loggedSeconds: 0,
         status: 'running',
         segmentStartedAt: Date.now(),
       })
-      if (audioRef.current) playTactileClick()
+      soundEngine.playDetent(audioRef.current)
     },
     [logOnStop, updateState],
   )
@@ -502,6 +539,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       updateState({
         ...current,
         attachment: task,
+        sessionLabel: null,
         mode: 'pomodoro',
         phase: 'focus',
         presetId: 'custom',
@@ -511,7 +549,30 @@ export function FocusProvider({ children }: { children: ReactNode }) {
         status: 'running',
         segmentStartedAt: Date.now(),
       })
-      if (audioRef.current) playTactileClick()
+      soundEngine.playDetent(audioRef.current)
+    },
+    [logOnStop, updateState],
+  )
+
+  const startDirectTimer = useCallback(
+    (minutes: number, label: string) => {
+      const current = stateRef.current
+      logOnStop(current, elapsedFor(current, Date.now()))
+      updateState({
+        ...current,
+        attachment: null,
+        sessionLabel: label.trim() || 'Focused session',
+        mode: 'pomodoro',
+        phase: 'focus',
+        presetId: 'custom',
+        focusMinutes: clampMinutes(minutes, 1, 180, 25),
+        bankedSeconds: 0,
+        loggedSeconds: 0,
+        status: 'running',
+        segmentStartedAt: Date.now(),
+      })
+      setStageOpen(true)
+      soundEngine.playDetent(audioRef.current)
     },
     [logOnStop, updateState],
   )
@@ -535,7 +596,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
       message: `Completed “${attachment.title}”`,
       ...(delta >= 1 ? { detail: `${formatDuration(delta)} logged` } : null),
     })
-    if (audioRef.current) playTactileClick()
+    soundEngine.playCompleteTick(audioRef.current)
   }, [dispatchFocus, updateState])
 
   const setAudioEnabled = useCallback((enabled: boolean) => {
@@ -544,9 +605,28 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.setItem(AUDIO_KEY, enabled ? 'on' : 'off')
     } catch {
-      // Ignore storage failures; the preference still applies for this visit.
+      // Ignore storage failures.
     }
-    if (enabled) playTactileClick()
+    if (enabled) soundEngine.playDetent(true)
+  }, [])
+
+  const setSoundMixer = useCallback((next: SoundMixerState) => {
+    setSoundMixerState(next)
+    const anyOn = next.brownNoise > 0.01 || next.softRain > 0.01 || next.deepHum > 0.01
+    if (anyOn && !audioRef.current) {
+      audioRef.current = true
+      setAudioEnabledState(true)
+      try {
+        window.localStorage.setItem(AUDIO_KEY, 'on')
+      } catch {
+        // Ignore storage failures.
+      }
+    }
+  }, [])
+
+  const resetSoundMixer = useCallback(() => {
+    setSoundMixerState(ZERO_SOUND_MIXER)
+    soundEngine.applyMixer(ZERO_SOUND_MIXER, false)
   }, [])
 
   const openStage = useCallback(() => setStageOpen(true), [])
@@ -555,13 +635,11 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const elapsedSeconds = elapsedFor(state, now)
   const phaseDurationSeconds = (state.phase === 'focus' ? state.focusMinutes : state.breakMinutes) * 60
   const isPomodoro = state.mode === 'pomodoro'
-  const displaySeconds = isPomodoro
-    ? Math.max(0, phaseDurationSeconds - elapsedSeconds)
-    : elapsedSeconds
+  const displaySeconds = isPomodoro ? Math.max(0, phaseDurationSeconds - elapsedSeconds) : elapsedSeconds
   const progress = isPomodoro
     ? Math.max(0, Math.min(1, phaseDurationSeconds > 0 ? elapsedSeconds / phaseDurationSeconds : 0))
     : (elapsedSeconds % 60) / 60
-  const active = state.status !== 'idle' || state.attachment !== null
+  const active = state.status !== 'idle' || state.attachment !== null || state.sessionLabel !== null
 
   const value: FocusContextValue = {
     state,
@@ -577,6 +655,9 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     closeStage,
     audioEnabled,
     setAudioEnabled,
+    soundMixer,
+    setSoundMixer,
+    resetSoundMixer,
     start,
     pause,
     toggle,
@@ -590,6 +671,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     attachTask,
     startWithTask,
     startScheduled,
+    startDirectTimer,
     detachTask,
     completeAttached,
   }

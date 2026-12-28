@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
-import { SignalHigh, SignalLow, SignalMedium, type LucideIcon } from 'lucide-react'
+import { CheckSquare, SignalHigh, SignalLow, SignalMedium, type LucideIcon } from 'lucide-react'
 import { checklistProgress } from '@/lib/workspace/checklist'
+import { getTagToneClass } from '@/lib/workspace/visual-tokens'
 import { PRIORITY_LABEL, type Priority } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 
@@ -33,26 +34,52 @@ export function PriorityMark({ priority, className }: { priority: Priority; clas
   )
 }
 
-const TAG_TINTS = ['tag-blue', 'tag-amber', 'tag-green', 'tag-plum', 'tag-rust', 'tag-teal'] as const
-
-/** Deterministically maps a tag string to one of six muted tint styles. */
 export function tagTintClass(tag: string): string {
-  let hash = 2166136261
-  for (let index = 0; index < tag.length; index += 1) {
-    hash ^= tag.charCodeAt(index)
-    hash = Math.imul(hash, 16777619)
-  }
-  return TAG_TINTS[(hash >>> 0) % TAG_TINTS.length]
+  return getTagToneClass(tag)
 }
 
-export function TagPill({ tag, className }: { tag: string; className?: string }) {
+interface TagPillProps {
+  tag: string
+  className?: string
+  active?: boolean
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void
+}
+
+export function TagPill({ tag, className, active = false, onMouseEnter, onMouseLeave, onClick }: TagPillProps) {
+  const classes = cn(
+    'tag-pill max-w-[7.5rem] shrink-0 truncate leading-none',
+    getTagToneClass(tag),
+    active && 'ring-1 ring-accent',
+    onClick && 'cursor-pointer transition-opacity hover:opacity-90',
+    className,
+  )
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation()
+          onClick(event)
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        className={classes}
+        title={`Spotlight #${tag}`}
+      >
+        <span className="truncate">#{tag}</span>
+      </button>
+    )
+  }
+
   return (
     <span
-      className={cn(
-        'inline-flex h-[18px] max-w-[7.5rem] shrink-0 items-center truncate rounded-[4px] border px-1.5 text-meta leading-none',
-        tagTintClass(tag),
-        className,
-      )}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className={classes}
       title={`Tag: ${tag}`}
     >
       <span className="truncate">#{tag}</span>
@@ -60,19 +87,26 @@ export function TagPill({ tag, className }: { tag: string; className?: string })
   )
 }
 
-/** Compact mono `2/4` readout shown on cards and rows whose description has checkboxes. */
+/** Compact mono `☑ 2/4` readout shown on cards, list rows, and Today rows with checklists. */
 export function ChecklistBadge({ description, className }: { description: string; className?: string }) {
   const { done, total } = checklistProgress(description)
   if (total === 0) return null
+  const allDone = done === total
   return (
     <span
       className={cn(
-        'inline-flex h-4 shrink-0 items-center rounded-[4px] border border-line bg-canvas px-1 font-mono text-meta leading-none tabular-nums text-muted',
+        'inline-flex h-[18px] shrink-0 items-center gap-1 rounded-[4px] border px-1 font-mono text-[11px] leading-none tabular-nums',
+        allDone
+          ? 'border-break-accent/40 bg-break-soft text-break-accent'
+          : 'border-line bg-recessed text-muted',
         className,
       )}
       title={`Checklist: ${done} of ${total} done`}
     >
-      {done}/{total}
+      <CheckSquare className="size-2.5 shrink-0" aria-hidden="true" />
+      <span>
+        {done}/{total}
+      </span>
       <span className="sr-only"> checklist items done</span>
     </span>
   )
@@ -89,7 +123,7 @@ export function Initials({ name, className }: { name: string; className?: string
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-raised text-meta font-medium text-muted',
+        'inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-raised font-mono text-[11px] font-medium text-muted',
         className,
       )}
     >

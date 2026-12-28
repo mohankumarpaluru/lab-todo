@@ -6,6 +6,7 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
+  TouchSensor,
   closestCorners,
   pointerWithin,
   useSensor,
@@ -17,12 +18,14 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { Plus } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { columnStatusDotClass } from '@/lib/workspace/accents'
 import { columnTasks } from '@/lib/workspace/board-ops'
 import { filterTasks } from '@/lib/workspace/filters'
+import { getKanbanNeighborTaskId } from '@/lib/workspace/kanban-nav'
 import type { BoardWithTasks, Task } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
+import { useFocus } from './focus/focus-provider'
 import { KanbanColumn } from './kanban-column'
 import { TaskCardStatic } from './task-card'
 import { useWorkspace } from './workspace-provider'
@@ -45,10 +48,27 @@ interface ActiveRect {
 }
 
 export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps) {
-  const { filters, moveTask, createTask, addColumn, openTask, setTaskCompleted, quickAdd } = useWorkspace()
+  const {
+    filters,
+    moveTask,
+    createTask,
+    addColumn,
+    openTask,
+    activeTaskId,
+    setTaskCompleted,
+    quickAdd,
+    cursorTaskId,
+    setCursorTaskId,
+    echoKey,
+    triageOpen,
+    shutdownOpen,
+    offClock,
+  } = useWorkspace()
+  const focus = useFocus()
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 
@@ -66,18 +86,23 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
   const [addingColumn, setAddingColumn] = useState(false)
   const [newColumnTitle, setNewColumnTitle] = useState('')
   const [pillColumnId, setPillColumnId] = useState<string>(board.columns[0]?.id ?? '')
+  const [hoveredTag, setHoveredTag] = useState<string | null>(null)
+  const [pinnedTag, setPinnedTag] = useState<string | null>(null)
+
+  const activeSpotlightTag = pinnedTag ?? hoveredTag
+
+  const visibleTasks = useMemo(() => filterTasks(board.tasks, filters), [board.tasks, filters])
 
   const visibleByColumn = useMemo(() => {
-    const visible = filterTasks(board.tasks, filters)
     const map = new Map<string, Task[]>()
     for (const column of board.columns) {
       map.set(
         column.id,
-        visible.filter((task) => task.columnId === column.id).sort((a, b) => a.order - b.order),
+        visibleTasks.filter((task) => task.columnId === column.id).sort((a, b) => a.order - b.order),
       )
     }
     return map
-  }, [board.tasks, board.columns, filters])
+  }, [visibleTasks, board.columns])
 
   const activeTask = activeId ? board.tasks.find((task) => task.id === activeId) ?? null : null
   const resolvedPillId = board.columns.some((column) => column.id === pillColumnId)
@@ -105,7 +130,6 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     setPillColumnId(columnId)
   }, [])
 
-  // "N" from the command palette or keyboard shortcut opens the quick-add input.
   useEffect(() => {
     if (quickAdd.tick === lastQuickAddTick.current) return
     lastQuickAddTick.current = quickAdd.tick
@@ -119,17 +143,108 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     return () => cancelAnimationFrame(frame)
   }, [quickAdd, canEdit, board.columns, scrollToColumn])
 
+  // Clear pinned spotlight when switching boards.
+  useEffect(() => {
+    setPinnedTag(null)
+    setHoveredTag(null)
+  }, [board.id])
+
+  // 2D Gliding Keyboard Cursor (J/K/H/L, Enter, X) & Esc spotlight clear.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      const target = event.target as HTMLElement | null
+      const typing =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      if (typing) return
+      if (activeTaskId || focus.stageOpen || triageOpen || shutdownOpen || offClock) return
+      if (document.querySelector('[role="dialog"]')) return
+
+      if (event.key === 'Escape') {
+        if (pinnedTag) {
+          event.preventDefault()
+          setPinnedTag(null)
+          echoKey('Esc', 'Cleared spotlight')
+        } else if (cursorTaskId) {
+          setCursorTaskId(null)
+        }
+        return
+      }
+
+      const key = event.key.toLowerCase()
+      const dir =
+        key === 'j'
+          ? 'next'
+          : key === 'k'
+            ? 'prev'
+            : key === 'h'
+              ? 'left'
+              : key === 'l'
+                ? 'right'
+                : null
+
+      if (dir) {
+        event.preventDefault()
+        const nextId = getKanbanNeighborTaskId(board.columns, visibleTasks, cursorTaskId, dir)
+        if (nextId) {
+          setCursorTaskId(nextId)
+          echoKey(key.toUpperCase(), dir === 'next' ? 'Next task' : dir === 'prev' ? 'Prev task' : dir === 'left' ? 'Left col' : 'Right col')
+          const el = document.querySelector<HTMLElement>(`[data-task-id="${nextId}"]`)
+          el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+        return
+      }
+
+      if (!cursorTaskId) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        openTask(cursorTaskId)
+        echoKey('↵', 'Open task')
+      } else if (key === 'x' && canEdit) {
+        event.preventDefault()
+        const task = board.tasks.find((item) => item.id === cursorTaskId)
+        if (task) {
+          void setTaskCompleted(board.id, task.id, !task.completed)
+          echoKey('X', task.completed ? 'Reopened' : 'Completed')
+        }
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [
+    board.id,
+    board.columns,
+    board.tasks,
+    visibleTasks,
+    cursorTaskId,
+    setCursorTaskId,
+    openTask,
+    setTaskCompleted,
+    canEdit,
+    activeTaskId,
+    focus.stageOpen,
+    triageOpen,
+    shutdownOpen,
+    offClock,
+    pinnedTag,
+    echoKey,
+  ])
+
+  const handleClickTag = useCallback((tag: string) => {
+    setPinnedTag((prev) => (prev === tag ? null : tag))
+  }, [])
+
   const collisionDetection = useCallback<CollisionDetection>((args) => {
     const pointerHits = pointerWithin(args)
     if (pointerHits.length > 0) return pointerHits
     return closestCorners(args).slice(0, 1)
   }, [])
 
-  /**
-   * Works out which column the pointer is over and where the card would land,
-   * from the real on-screen card positions (so filtered-out tasks still map
-   * back to the right index in the full column).
-   */
   const resolveDrop = useCallback(
     (
       draggedId: string,
@@ -180,7 +295,12 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     const next = resolveDrop(String(event.active.id), event.over, event.active.rect.current.translated)
     setDropTarget((previous) => {
       if (!next) return null
-      if (previous && previous.columnId === next.columnId && previous.index === next.index && previous.slot === next.slot) {
+      if (
+        previous &&
+        previous.columnId === next.columnId &&
+        previous.index === next.index &&
+        previous.slot === next.slot
+      ) {
         return previous
       }
       return next
@@ -190,8 +310,7 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
   function handleDragEnd(event: DragEndEvent) {
     const draggedId = String(event.active.id)
     dragEndedAt.current = Date.now()
-    const target =
-      resolveDrop(draggedId, event.over, event.active.rect.current.translated) ?? dropTarget
+    const target = resolveDrop(draggedId, event.over, event.active.rect.current.translated) ?? dropTarget
     setActiveId(null)
     setDragWidth(undefined)
     setDropTarget(null)
@@ -246,12 +365,35 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     await addColumn(board.id, title)
   }
 
-  const columnTitle = (columnId: string | undefined) => board.columns.find((column) => column.id === columnId)?.title ?? 'column'
-  const titleOf = (id: string | number | undefined) => board.tasks.find((task) => task.id === String(id))?.title ?? 'task'
+  const columnTitle = (columnId: string | undefined) =>
+    board.columns.find((column) => column.id === columnId)?.title ?? 'column'
+  const titleOf = (id: string | number | undefined) =>
+    board.tasks.find((task) => task.id === String(id))?.title ?? 'task'
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="no-scrollbar shrink-0 overflow-x-auto px-4 pb-2 md:hidden">
+      {/* Pinned Light Table tag spotlight strip */}
+      {pinnedTag ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-recessed/70 px-4 py-1.5 sm:px-6">
+          <div className="flex items-center gap-2 font-mono text-[11px] text-ink">
+            <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+            <span>
+              Spotlight: <strong className="text-accent">#{pinnedTag}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPinnedTag(null)}
+            className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-line bg-surface px-2 font-mono text-[11px] text-muted transition-colors hover:border-line-strong hover:text-ink"
+          >
+            <X className="size-3" aria-hidden="true" />
+            Clear
+          </button>
+        </div>
+      ) : null}
+
+      {/* Mobile column quick-jump pills */}
+      <div className="no-scrollbar shrink-0 overflow-x-auto px-4 pb-2 pt-2 md:hidden">
         <div className="flex w-max gap-1.5" role="tablist" aria-label="Board columns">
           {board.columns.map((column) => {
             const selected = resolvedPillId === column.id
@@ -263,13 +405,13 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
                 aria-selected={selected}
                 onClick={() => scrollToColumn(column.id)}
                 className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-meta font-medium transition-colors duration-[120ms]',
-                  selected ? 'bg-raised text-ink' : 'text-muted hover:text-ink',
+                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-meta font-medium transition-colors duration-[120ms]',
+                  selected ? 'border-line-strong bg-raised text-ink' : 'border-transparent text-muted hover:text-ink',
                 )}
               >
                 <span aria-hidden="true" className={cn('size-1.5 rounded-full', columnStatusDotClass(column))} />
                 {column.title}
-                <span className="font-mono tabular-nums text-muted">{visibleByColumn.get(column.id)?.length ?? 0}</span>
+                <span className="font-mono tabular-nums text-dim">{visibleByColumn.get(column.id)?.length ?? 0}</span>
               </button>
             )
           })}
@@ -309,7 +451,7 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
         <div
           ref={scrollerRef}
           onScroll={handleScroll}
-          className="scroll-thin relative flex min-h-0 flex-1 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-hidden scroll-px-4 pb-1 pl-4 pr-1 md:snap-none md:gap-5 md:scroll-px-6 md:pl-6 md:pr-1"
+          className="scroll-thin relative flex min-h-0 flex-1 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-auto scroll-px-4 pb-1 pl-4 pr-6 pt-2 md:snap-none md:gap-5 md:overflow-y-hidden md:scroll-px-6 md:pl-6 md:pr-6"
         >
           {board.columns.map((column, index) => (
             <KanbanColumn
@@ -322,6 +464,10 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
               canManageBoard={canManageBoard}
               activeId={activeId}
               dropSlot={dropTarget && dropTarget.columnId === column.id ? dropTarget.slot : null}
+              selectedCursorTaskId={cursorTaskId}
+              activeSpotlightTag={activeSpotlightTag}
+              onHoverTag={setHoveredTag}
+              onClickTag={handleClickTag}
               shouldIgnoreClick={shouldIgnoreClick}
               registerListRef={registerListRef}
               registerColumnRef={registerColumnRef}
@@ -366,7 +512,7 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
                 <button
                   type="button"
                   onClick={() => setAddingColumn(true)}
-                  className="inline-flex h-8 w-[124px] items-center justify-center gap-1.5 rounded-card border border-dashed border-line px-2 text-ui text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink"
+                  className="lab-press inline-flex h-8 w-[132px] items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-line-strong/70 bg-surface/40 px-2.5 text-ui text-muted transition-colors duration-[120ms] hover:border-accent/60 hover:text-ink"
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
                   Add column
@@ -375,13 +521,11 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
             </div>
           ) : null}
 
-          {/* Explicit flex spacer: scroll padding alone is ignored at the end of a scroll track in some browsers. */}
-          <div aria-hidden="true" className="w-10 shrink-0" />
         </div>
 
         <DragOverlay dropAnimation={{ duration: 170, easing: 'cubic-bezier(0.2, 0, 0, 1)' }}>
           {activeTask ? (
-            <div style={{ width: dragWidth }} className="pointer-events-none origin-center rotate-[1.5deg]">
+            <div style={{ width: dragWidth }} className="pointer-events-none origin-center">
               <TaskCardStatic task={activeTask} className="shadow-drag" />
             </div>
           ) : null}

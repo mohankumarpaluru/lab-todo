@@ -19,13 +19,20 @@ import { createTransport, type FakeGitHubServer } from './helpers/fake-github'
 
 let github: FakeGitHubServer
 let cookie: string
+let sharedCookie: string
 
 beforeAll(async () => {
   github = resetServerState()
-  await seedUsers(github, [{ id: 'user-owner', username: 'owner', password: 'owner-password-123' }])
+  await seedUsers(github, [
+    { id: 'user-owner', username: 'owner', password: 'owner-password-123' },
+    { id: 'user-shared', username: 'shared', password: 'shared-password-123' },
+  ])
   const login = await loginWithPassword('owner', 'owner-password-123')
   expect(login.response.status).toBe(200)
   cookie = login.cookie
+  const sharedLogin = await loginWithPassword('shared', 'shared-password-123')
+  expect(sharedLogin.response.status).toBe(200)
+  sharedCookie = sharedLogin.cookie
 })
 
 function createTask(boardId: string, expectedSha: string, title: string) {
@@ -71,16 +78,71 @@ describe('optimistic concurrency and GitHub persistence', () => {
     expect(puts).toHaveLength(1)
     expect(puts[0].body?.sha).toBe(sha1)
 
-    // Conditional refresh: stale ETag gets the new state, current ETag gets 304.
+    // Conditional refresh: raw sha or stale ETag gets 200; matching scoped ETag gets 304.
+    const rawShaRead = await RequestCapture.from(await getBoard('board-write', sha2))
+    expect(rawShaRead.status).toBe(200)
+    const scopedEtag = rawShaRead.headers.get('etag')?.replace(/^"|"$/g, '') ?? ''
+    expect(scopedEtag).toContain(sha2)
+    expect(scopedEtag).toContain('user-owner')
+    expect(scopedEtag).toContain('owner')
+
     const staleRead = await RequestCapture.from(await getBoard('board-write', sha1))
     expect(staleRead.status).toBe(200)
     expect(staleRead.json.sha).toBe(sha2)
     expect((staleRead.json.board as { tasks: Array<{ title: string }> }).tasks[0].title).toBe('First task')
 
-    const notModified = await getBoard('board-write', sha2)
+    const notModified = await getBoard('board-write', scopedEtag)
     expect(notModified.status).toBe(304)
     expect(notModified.headers.get('cache-control')).toBe('no-store')
     expect(await notModified.text()).toBe('')
+  })
+
+  it('scopes board ETags by user id and effective access role so 304 never leaks access', async () => {
+    seedBoard(github, {
+      id: 'board-etag',
+      title: 'ETag Board',
+      ownerId: 'user-owner',
+      shares: [{ userId: 'user-shared', role: 'editor' }],
+    })
+
+    const ownerRead = await RequestCapture.from(await getBoard('board-etag'))
+    expect(ownerRead.status).toBe(200)
+    const ownerEtag = ownerRead.headers.get('etag') ?? ''
+    expect(ownerEtag).toContain('owner')
+
+    // Sending owner's ETag as the shared editor must return 200 with editor access, never 304.
+    const editorWithOwnerEtag = await RequestCapture.from(
+      await boardGET(
+        apiRequest('/boards/board-etag', { cookie: sharedCookie, headers: { 'If-None-Match': ownerEtag } }),
+        routeContext('board-etag'),
+      ),
+    )
+    expect(editorWithOwnerEtag.status).toBe(200)
+    expect(editorWithOwnerEtag.json.access).toBe('editor')
+    const editorEtag = editorWithOwnerEtag.headers.get('etag') ?? ''
+    expect(editorEtag).not.toBe(ownerEtag)
+
+    // Same user & same role matches and receives 304.
+    const editorRefresh = await boardGET(
+      apiRequest('/boards/board-etag', { cookie: sharedCookie, headers: { 'If-None-Match': editorEtag } }),
+      routeContext('board-etag'),
+    )
+    expect(editorRefresh.status).toBe(304)
+
+    // Downgrade the share from editor to viewer; the old editor ETag must return 200 with viewer access.
+    const raw = JSON.parse(fileContent(github, 'boards/board-etag.json')) as Record<string, unknown>
+    raw.shares = [{ userId: 'user-shared', role: 'viewer' }]
+    github.putFile('boards/board-etag.json', serializeJson(raw))
+
+    const viewerWithOldEtag = await RequestCapture.from(
+      await boardGET(
+        apiRequest('/boards/board-etag', { cookie: sharedCookie, headers: { 'If-None-Match': editorEtag } }),
+        routeContext('board-etag'),
+      ),
+    )
+    expect(viewerWithOldEtag.status).toBe(200)
+    expect(viewerWithOldEtag.json.access).toBe('viewer')
+    expect(viewerWithOldEtag.headers.get('etag')).not.toBe(editorEtag)
   })
 
   it('rejects a stale sha with 409, returning the latest board and sha without overwriting', async () => {

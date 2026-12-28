@@ -1,6 +1,7 @@
 import {
   DEFAULT_COLUMNS,
   addColumnInBoard,
+  clearScheduleInBoard,
   createTaskInBoard,
   deleteColumnInBoard,
   deleteTaskInBoard,
@@ -451,6 +452,8 @@ function applyOp(
           now,
         ),
       }
+    case 'clearSchedule':
+      return { board: clearScheduleInBoard(current, op.taskId, actorId, now) }
     default: {
       const exhaustive: never = op
       throw new HttpError(422, `Unsupported mutation: ${String(exhaustive)}`)

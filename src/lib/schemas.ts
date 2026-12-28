@@ -306,6 +306,7 @@ export const mutationOpSchema = z.discriminatedUnion('type', [
       scheduledDurationMinutes: z.number().int().min(15).max(180),
     })
     .strict(),
+  z.object({ type: z.literal('clearSchedule'), taskId: idSchema }).strict(),
 ])
 
 function isCalendarDate(value: string): boolean {

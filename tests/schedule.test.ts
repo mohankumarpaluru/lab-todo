@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { POST as mutationsPOST } from '@/app/api/boards/[id]/mutations/route'
 import { GET as todayGET } from '@/app/api/today/route'
-import { scheduleTaskInBoard } from '@/lib/workspace/board-ops'
+import { clearScheduleInBoard, scheduleTaskInBoard } from '@/lib/workspace/board-ops'
 import type { BoardWithTasks, Task } from '@/lib/workspace/types'
 import {
   RequestCapture,
@@ -87,6 +87,20 @@ async function scheduleMutate(cookie: string | undefined, taskId: string, schedu
         method: 'POST',
         cookie,
         body: { expectedSha: sha, op: { type: 'scheduleTask', taskId, ...schedule } },
+      }),
+      routeContext('board-run'),
+    ),
+  )
+}
+
+async function clearScheduleMutate(cookie: string | undefined, taskId: string, extra?: Record<string, unknown>) {
+  const sha = fileSha(github, 'boards/board-run.json')
+  return RequestCapture.from(
+    await mutationsPOST(
+      apiRequest('/boards/board-run/mutations', {
+        method: 'POST',
+        cookie,
+        body: { expectedSha: sha, op: { type: 'clearSchedule', taskId, ...(extra ?? {}) } },
       }),
       routeContext('board-run'),
     ),
@@ -209,6 +223,62 @@ describe('scheduleTask mutation (server-enforced)', () => {
   })
 })
 
+describe('clearSchedule mutation (server-enforced)', () => {
+  it('rejects unauthenticated, viewer and unassigned callers with 401/403 and writes nothing', async () => {
+    const before = fileSha(github, 'boards/board-run.json')
+    const beforeContent = fileContent(github, 'boards/board-run.json')
+
+    expect((await clearScheduleMutate(undefined, 'task-one')).status).toBe(401)
+    for (const name of ['val', 'uma']) {
+      const res = await clearScheduleMutate(cookies[name], 'task-one')
+      expect(res.status, name).toBe(403)
+      expect(res.json).not.toHaveProperty('board')
+      expect(res.json).not.toHaveProperty('sha')
+    }
+
+    expect(fileSha(github, 'boards/board-run.json')).toBe(before)
+    expect(fileContent(github, 'boards/board-run.json')).toBe(beforeContent)
+  })
+
+  it('validates taskId and strict fields with 422', async () => {
+    const before = fileSha(github, 'boards/board-run.json')
+    expect((await clearScheduleMutate(cookies.eddie, 'task-missing')).status).toBe(422)
+    expect((await clearScheduleMutate(cookies.eddie, 'BAD ID')).status).toBe(422)
+    expect((await clearScheduleMutate(cookies.eddie, 'task-one', { extra: true })).status).toBe(422)
+    expect(fileSha(github, 'boards/board-run.json')).toBe(before)
+  })
+
+  it('clears the timeblock for editors/owners, removes scheduled-only task from Today, and treats repeats as a no-op', async () => {
+    const before = fileSha(github, 'boards/board-run.json')
+
+    const cleared = await clearScheduleMutate(cookies.eddie, 'task-one')
+    expect(cleared.status).toBe(200)
+    const afterClearSha = String(cleared.json.sha)
+    expect(afterClearSha).not.toBe(before)
+
+    const taskAfter = (cleared.json.board as { tasks: Task[] }).tasks.find((task) => task.id === 'task-one')
+    expect(taskAfter?.scheduledDate).toBeUndefined()
+    expect(taskAfter?.scheduledStartMinute).toBeUndefined()
+    expect(taskAfter?.scheduledDurationMinutes).toBeUndefined()
+
+    const stored = JSON.parse(fileContent(github, 'boards/board-run.json')) as { tasks: Task[] }
+    const storedTask = stored.tasks.find((task) => task.id === 'task-one')
+    expect(storedTask?.scheduledDate).toBeUndefined()
+    expect(storedTask?.scheduledStartMinute).toBeUndefined()
+    expect(storedTask?.scheduledDurationMinutes).toBeUndefined()
+
+    // Repeat clearSchedule does not consume a write.
+    const repeat = await clearScheduleMutate(cookies.olive, 'task-one')
+    expect(repeat.status).toBe(200)
+    expect(String(repeat.json.sha)).toBe(afterClearSha)
+
+    const today = await RequestCapture.from(
+      await todayGET(apiRequest(`/today?day=${TODAY}&tzOffset=0`, { cookie: cookies.olive })),
+    )
+    expect((today.json.tasks as Array<{ id: string }>).some((task) => task.id === 'task-one')).toBe(false)
+  })
+})
+
 describe('scheduleTaskInBoard', () => {
   const task = makeTask('task-a', 'board-a', 'col-todo')
   const board: BoardWithTasks = {
@@ -265,5 +335,13 @@ describe('scheduleTaskInBoard', () => {
         NOW,
       ),
     ).toThrow()
+
+    const cleared = clearScheduleInBoard(once, 'task-a', 'user-4', NOW)
+    expect(cleared.tasks[0].scheduledDate).toBeUndefined()
+    expect(cleared.tasks[0].scheduledStartMinute).toBeUndefined()
+    expect(cleared.tasks[0].scheduledDurationMinutes).toBeUndefined()
+    expect(cleared.tasks[0].updatedBy).toBe('user-4')
+    expect(clearScheduleInBoard(cleared, 'task-a', 'user-5', NOW)).toBe(cleared)
+    expect(() => clearScheduleInBoard(cleared, 'task-missing', 'user-5', NOW)).toThrow()
   })
 })

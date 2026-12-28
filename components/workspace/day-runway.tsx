@@ -1,69 +1,83 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Play } from 'lucide-react'
-import { accentDotClass } from '@/lib/workspace/accents'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+import { Play, X } from 'lucide-react'
 import {
   DEFAULT_BLOCK_MINUTES,
   MAX_BLOCK_MINUTES,
   MIN_BLOCK_MINUTES,
   RUNWAY_END_MINUTE,
-  RUNWAY_PIXELS_PER_MINUTE,
   RUNWAY_START_MINUTE,
   clampBlockDuration,
   clampBlockStart,
   formatMinuteOfDay,
+  layoutOverlappingBlocks,
   snapMinute,
 } from '@/lib/workspace/schedule'
+import { getBoardAccentCssVar } from '@/lib/workspace/visual-tokens'
 import type { TaskSchedule, TodayTask } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 
 export const TASK_DRAG_MIME = 'application/x-lab-todo-task'
 
+const PX_PER_MINUTE = 1 // 60px per hour, 15px per 15m tick
 const FIRST_HOUR = RUNWAY_START_MINUTE / 60
 const LAST_HOUR = RUNWAY_END_MINUTE / 60
-const HOURS = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, index) => FIRST_HOUR + index)
-const HALF_HOURS = Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, index) => FIRST_HOUR + index + 0.5)
-const RUNWAY_HEIGHT = (RUNWAY_END_MINUTE - RUNWAY_START_MINUTE) * RUNWAY_PIXELS_PER_MINUTE + 8
-const GUTTER_WIDTH = 46
+const HOURS = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i)
+const TOTAL_HEIGHT = (RUNWAY_END_MINUTE - RUNWAY_START_MINUTE) * PX_PER_MINUTE
 
 interface BlockPreview {
   taskId: string
+  boardId: string
   start: number
   duration: number
 }
 
-function minuteOffset(minute: number): number {
-  return (minute - RUNWAY_START_MINUTE) * RUNWAY_PIXELS_PER_MINUTE
-}
-
 interface DayRunwayProps {
   day: string
-  /** Every Today task; only those with a block on `day` are drawn. */
   tasks: TodayTask[]
   onSchedule: (task: TodayTask, schedule: TaskSchedule) => void
+  onUnschedule: (task: TodayTask) => void
   onFocusBlock: (task: TodayTask, minutes: number) => void
-  /** True when the runway is the visible mobile pane; scrolls it to the current hour. */
   active?: boolean
   className?: string
 }
 
-export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false, className }: DayRunwayProps) {
+export function DayRunway({
+  day,
+  tasks,
+  onSchedule,
+  onUnschedule,
+  onFocusBlock,
+  active = false,
+  className,
+}: DayRunwayProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const gridRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
   const [nowMinute, setNowMinute] = useState<number | null>(null)
   const [preview, setPreview] = useState<BlockPreview | null>(null)
   const [dropPreview, setDropPreview] = useState<number | null>(null)
 
-  const blocks = tasks.filter(
-    (task): task is TodayTask & { scheduledStartMinute: number; scheduledDurationMinutes: number } =>
-      !task.completed &&
-      task.scheduledDate === day &&
-      typeof task.scheduledStartMinute === 'number' &&
-      typeof task.scheduledDurationMinutes === 'number',
+  const scheduledBlocks = useMemo(
+    () =>
+      tasks.filter(
+        (task): task is TodayTask & { scheduledStartMinute: number; scheduledDurationMinutes: number } =>
+          !task.completed &&
+          task.scheduledDate === day &&
+          typeof task.scheduledStartMinute === 'number' &&
+          typeof task.scheduledDurationMinutes === 'number',
+      ),
+    [tasks, day],
   )
 
-  // Live current-time needle.
   useEffect(() => {
     const update = () => {
       const now = new Date()
@@ -74,15 +88,19 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
     return () => window.clearInterval(timer)
   }, [])
 
-  // Start scrolled near the current time so the runway opens on "now".
   const scrollRunwayToNow = useCallback(() => {
-    const element = scrollRef.current
-    if (!element || element.clientHeight === 0) return
+    const el = scrollRef.current
+    if (!el || el.clientHeight === 0) return
+    const earliest =
+      scheduledBlocks.length > 0 ? Math.min(...scheduledBlocks.map((b) => b.scheduledStartMinute)) : null
     const now = new Date()
-    const minute = now.getHours() * 60 + now.getMinutes()
-    const focusMinute = Math.max(RUNWAY_START_MINUTE, Math.min(RUNWAY_END_MINUTE, minute))
-    element.scrollTop = Math.max(0, minuteOffset(focusMinute) - 140)
-  }, [])
+    const nowMin = now.getHours() * 60 + now.getMinutes()
+    const target =
+      earliest !== null
+        ? Math.max(RUNWAY_START_MINUTE, earliest - 45)
+        : Math.max(RUNWAY_START_MINUTE, Math.min(RUNWAY_END_MINUTE - 180, nowMin - 60))
+    el.scrollTop = Math.max(0, (target - RUNWAY_START_MINUTE) * PX_PER_MINUTE)
+  }, [scheduledBlocks])
 
   useEffect(() => {
     scrollRunwayToNow()
@@ -92,18 +110,39 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
     if (active) scrollRunwayToNow()
   }, [active, scrollRunwayToNow])
 
+  const effectiveBlocks = useMemo(
+    () =>
+      scheduledBlocks.map((block) =>
+        preview && preview.taskId === block.id && preview.boardId === block.boardId
+          ? {
+              ...block,
+              scheduledStartMinute: preview.start,
+              scheduledDurationMinutes: preview.duration,
+            }
+          : block,
+      ),
+    [scheduledBlocks, preview],
+  )
+
+  const positioned = useMemo(() => layoutOverlappingBlocks(effectiveBlocks), [effectiveBlocks])
+  const totalScheduledMinutes = effectiveBlocks.reduce((acc, b) => acc + b.scheduledDurationMinutes, 0)
+
   function minuteAt(clientY: number): number {
-    const rect = gridRef.current?.getBoundingClientRect()
+    const rect = trackRef.current?.getBoundingClientRect()
     if (!rect) return RUNWAY_START_MINUTE
-    return (clientY - rect.top) / RUNWAY_PIXELS_PER_MINUTE + RUNWAY_START_MINUTE
+    return (clientY - rect.top) / PX_PER_MINUTE + RUNWAY_START_MINUTE
   }
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer.types.includes(TASK_DRAG_MIME)) return
+    if (
+      !event.dataTransfer.types.includes(TASK_DRAG_MIME) &&
+      !event.dataTransfer.types.includes('text/plain')
+    ) {
+      return
+    }
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
-    const start = clampBlockStart(snapMinute(minuteAt(event.clientY), 'floor'), DEFAULT_BLOCK_MINUTES)
-    setDropPreview((previous) => (previous === start ? previous : start))
+    setDropPreview(clampBlockStart(snapMinute(minuteAt(event.clientY), 'floor'), DEFAULT_BLOCK_MINUTES))
   }
 
   function handleDragLeave(event: DragEvent<HTMLDivElement>) {
@@ -112,12 +151,13 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer.types.includes(TASK_DRAG_MIME)) return
     event.preventDefault()
     setDropPreview(null)
+    const raw = event.dataTransfer.getData(TASK_DRAG_MIME) || event.dataTransfer.getData('text/plain')
+    if (!raw) return
     let payload: { taskId?: string; boardId?: string } | null = null
     try {
-      payload = JSON.parse(event.dataTransfer.getData(TASK_DRAG_MIME)) as { taskId?: string; boardId?: string }
+      payload = JSON.parse(raw) as { taskId?: string; boardId?: string }
     } catch {
       payload = null
     }
@@ -144,10 +184,10 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
     const pointerStartY = event.clientY
     let nextStart = originStart
     let nextDuration = originDuration
-    setPreview({ taskId: task.id, start: nextStart, duration: nextDuration })
+    setPreview({ taskId: task.id, boardId: task.boardId, start: nextStart, duration: nextDuration })
 
     const handleMove = (moveEvent: PointerEvent) => {
-      const deltaMinutes = snapMinute((moveEvent.clientY - pointerStartY) / RUNWAY_PIXELS_PER_MINUTE)
+      const deltaMinutes = snapMinute((moveEvent.clientY - pointerStartY) / PX_PER_MINUTE)
       if (mode === 'move') {
         nextStart = clampBlockStart(originStart + deltaMinutes, originDuration)
         nextDuration = originDuration
@@ -159,7 +199,7 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
           originStart,
         )
       }
-      setPreview({ taskId: task.id, start: nextStart, duration: nextDuration })
+      setPreview({ taskId: task.id, boardId: task.boardId, start: nextStart, duration: nextDuration })
     }
 
     const finish = () => {
@@ -167,7 +207,7 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
       setPreview(null)
-      // Only commit on drop / resize end, never mid-drag.
+      // Commit scheduleTask ONLY on drop / resize end — zero mid-drag API writes.
       if (nextStart !== originStart || nextDuration !== originDuration) {
         onSchedule(task, {
           scheduledDate: day,
@@ -182,164 +222,218 @@ export function DayRunway({ day, tasks, onSchedule, onFocusBlock, active = false
     window.addEventListener('pointercancel', finish)
   }
 
-  const nowInRange = nowMinute !== null && nowMinute >= RUNWAY_START_MINUTE && nowMinute <= RUNWAY_END_MINUTE
+  const showNowNeedle = nowMinute !== null && nowMinute >= RUNWAY_START_MINUTE && nowMinute <= RUNWAY_END_MINUTE
+  const nowTop = nowMinute !== null ? (nowMinute - RUNWAY_START_MINUTE) * PX_PER_MINUTE : 0
 
   return (
-    <section
-      aria-label={`Day Runway for ${day}`}
-      className={cn('flex min-h-0 flex-col gap-2', className)}
+    <div
+      className={cn(
+        'card-specular flex flex-col overflow-hidden rounded-[14px] border border-line bg-surface',
+        className,
+      )}
+      data-testid="day-runway"
     >
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="flex items-baseline gap-2">
-          <h2 className="text-ui font-semibold text-ink">Day Runway</h2>
-          <span className="font-mono text-meta tabular-nums text-muted">{blocks.length}</span>
+      {/* Header strip */}
+      <div className="flex items-center justify-between border-b border-line bg-recessed/55 px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+          <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-ink">
+            Day Runway
+          </h2>
         </div>
-        <span className="font-mono text-meta text-muted">08:00–20:00</span>
+        <span className="font-mono text-[11px] tabular-nums text-muted">
+          {totalScheduledMinutes > 0
+            ? `${Math.floor(totalScheduledMinutes / 60)}h ${totalScheduledMinutes % 60}m booked`
+            : '08:00 – 20:00'}
+        </span>
       </div>
 
+      {/* Two-column scrollable track: dedicated left timestamp gutter + separate grid track */}
       <div
         ref={scrollRef}
-        className="scroll-thin max-h-[min(760px,calc(100dvh-360px))] min-h-[320px] overflow-y-auto rounded-dialog border border-line bg-surface lg:max-h-[min(760px,calc(100dvh-300px))]"
+        className="scroll-thin relative min-h-[340px] max-h-[calc(100vh-370px)] overflow-y-auto px-2 py-3 sm:px-3"
       >
-        <div
-          ref={gridRef}
-          className="relative select-none"
-          style={{ height: RUNWAY_HEIGHT }}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-        >
-          {HOURS.map((hour) => {
-            const minute = hour * 60
-            return (
-              <div key={hour} className="pointer-events-none absolute inset-x-0" style={{ top: minuteOffset(minute) }}>
-                <span className="absolute left-0 top-0 w-[40px] -translate-y-1/2 pr-1 text-right font-mono text-meta tabular-nums text-muted">
-                  {formatMinuteOfDay(minute)}
-                </span>
-                <span className="absolute top-0 h-px bg-line" style={{ left: GUTTER_WIDTH, right: 0 }} />
-              </div>
-            )
-          })}
-          {HALF_HOURS.map((hour) => {
-            const minute = Math.round(hour * 60)
-            return (
-              <div
-                key={hour}
-                className="pointer-events-none absolute inset-x-0"
-                style={{ top: minuteOffset(minute) }}
-                aria-hidden="true"
-              >
-                <span
-                  className="absolute top-0 h-px"
-                  style={{
-                    left: GUTTER_WIDTH,
-                    right: 0,
-                    backgroundImage: 'linear-gradient(to right, var(--border) 0 4px, transparent 4px 8px)',
-                    backgroundSize: '8px 1px',
-                    opacity: 0.7,
-                  }}
-                />
-              </div>
-            )
-          })}
-
-          {nowInRange && nowMinute !== null ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 z-30"
-              style={{ top: minuteOffset(nowMinute) }}
-            >
-              <span className="absolute left-0 top-0 h-px w-full bg-accent" />
-              <span className="absolute left-[38px] top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent ring-2 ring-surface" />
-            </div>
-          ) : null}
-
-          {dropPreview !== null ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute z-20 flex items-start rounded-[6px] border border-dashed border-accent bg-accent-soft px-1.5 py-1 font-mono text-meta text-accent"
-              style={{
-                top: minuteOffset(dropPreview),
-                left: GUTTER_WIDTH + 4,
-                right: 8,
-                height: DEFAULT_BLOCK_MINUTES * RUNWAY_PIXELS_PER_MINUTE,
-              }}
-            >
-              Drop to schedule
-            </div>
-          ) : null}
-
-          {blocks.map((task) => {
-            const active = preview?.taskId === task.id ? preview : null
-            const start = active?.start ?? task.scheduledStartMinute
-            const duration = active?.duration ?? task.scheduledDurationMinutes
-            const height = duration * RUNWAY_PIXELS_PER_MINUTE
-            return (
-              <div
-                key={`${task.boardId}-${task.id}`}
-                role="group"
-                aria-label={`${task.title}, ${formatMinuteOfDay(start)} to ${formatMinuteOfDay(start + duration)}`}
-                title={`${task.title} · ${formatMinuteOfDay(start)}–${formatMinuteOfDay(start + duration)}`}
-                onPointerDown={(event) => beginBlockDrag(event, task, 'move')}
-                className={cn(
-                  'card-specular group/block absolute z-10 overflow-hidden rounded-[6px] border border-line bg-surface px-1.5 py-0.5 shadow-pop',
-                  task.editable ? 'cursor-grab touch-none hover:border-line-strong active:cursor-grabbing' : 'cursor-default',
-                  active && 'z-40 cursor-grabbing border-accent ring-2 ring-accent-soft',
-                )}
-                style={{ top: minuteOffset(start), left: GUTTER_WIDTH + 4, right: 8, height }}
-              >
-                <div className="flex min-w-0 items-start gap-1">
-                  <span
-                    aria-hidden="true"
-                    className={cn('mt-1 size-1.5 shrink-0 rounded-full', accentDotClass(task.boardAccent))}
-                  />
-                  <div className="min-w-0 flex-1 pr-5">
-                    <p className="truncate text-meta font-medium leading-4 text-ink">{task.title}</p>
-                    {duration >= 45 ? (
-                      <p className="truncate font-mono text-meta leading-4 tabular-nums text-muted">
-                        {formatMinuteOfDay(start)}–{formatMinuteOfDay(start + duration)}
-                      </p>
-                    ) : null}
-                  </div>
+        <div className="relative flex" style={{ height: TOTAL_HEIGHT }}>
+          {/* Dedicated left timestamp gutter — hairlines & needle NEVER slice across labels */}
+          <div className="relative w-[46px] shrink-0 select-none pr-2 text-right font-mono text-[11px] tabular-nums text-dim">
+            {HOURS.map((hour) => {
+              const top = (hour * 60 - RUNWAY_START_MINUTE) * PX_PER_MINUTE
+              return (
+                <div key={hour} className="absolute right-2 -translate-y-1/2 leading-none" style={{ top }}>
+                  {String(hour).padStart(2, '0')}:00
                 </div>
+              )
+            })}
+          </div>
 
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onFocusBlock(task, duration)
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  aria-label={`Focus for ${duration} minutes on “${task.title}”`}
-                  title={`Focus · ${duration}m`}
-                  className="absolute right-0.5 top-0.5 inline-flex h-4 shrink-0 items-center gap-0.5 rounded-[4px] border border-line bg-surface px-1 text-meta font-medium leading-none text-ink opacity-0 transition-opacity duration-150 hover:border-line-strong hover:bg-raised focus-visible:opacity-100 group-hover/block:opacity-100 group-focus-within/block:opacity-100"
-                >
-                  <Play className="size-2.5" fill="currentColor" aria-hidden="true" />
-                  Focus
-                </button>
-
-                {task.editable ? (
+          {/* Interactive grid/drop track */}
+          <div
+            ref={trackRef}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            data-testid="day-runway-track"
+            className={cn(
+              'relative flex-1 rounded-r-[8px] border-l border-line transition-colors',
+              dropPreview !== null && 'bg-accent-soft/40',
+            )}
+          >
+            {/* Hour & half-hour hairlines strictly inside track */}
+            {HOURS.map((hour) => {
+              const top = (hour * 60 - RUNWAY_START_MINUTE) * PX_PER_MINUTE
+              return (
+                <div key={hour}>
                   <div
-                    role="separator"
-                    aria-orientation="horizontal"
-                    aria-label={`Resize “${task.title}” block`}
-                    onPointerDown={(event) => beginBlockDrag(event, task, 'resize')}
-                    className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize touch-none"
-                  >
-                    <span className="mx-auto block h-0.5 w-5 rounded-full bg-line-strong opacity-0 transition-opacity group-hover/block:opacity-100" />
-                  </div>
-                ) : null}
+                    className="pointer-events-none absolute inset-x-0 border-t border-line/80"
+                    style={{ top }}
+                  />
+                  {hour < LAST_HOUR ? (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 border-t border-dashed border-line/45"
+                      style={{ top: top + 30 * PX_PER_MINUTE }}
+                    />
+                  ) : null}
+                </div>
+              )
+            })}
+
+            {/* Live current-time needle strictly inside track */}
+            {showNowNeedle ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 z-30 flex items-center"
+                style={{ top: nowTop }}
+              >
+                <span className="-ml-[4.5px] size-2 rounded-full bg-accent ring-2 ring-surface" />
+                <span className="h-[1.5px] flex-1 bg-accent/85" />
               </div>
-            )
-          })}
+            ) : null}
+
+            {/* Drop preview */}
+            {dropPreview !== null ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-1 z-20 flex items-start rounded-[6px] border border-dashed border-accent bg-accent-soft px-2 py-1 font-mono text-[11px] text-accent"
+                style={{
+                  top: (dropPreview - RUNWAY_START_MINUTE) * PX_PER_MINUTE,
+                  height: DEFAULT_BLOCK_MINUTES * PX_PER_MINUTE,
+                }}
+              >
+                {formatMinuteOfDay(dropPreview)} · Drop
+              </div>
+            ) : null}
+
+            {/* Empty drop-zone hint */}
+            {effectiveBlocks.length === 0 && dropPreview === null ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-3 top-6 z-10 flex h-[120px] items-center justify-center rounded-[10px] border border-dashed border-line-strong/80 bg-recessed/35 px-4 text-center"
+              >
+                <span className="font-mono text-[11px] text-dim">Drag any task here or click Schedule</span>
+              </div>
+            ) : null}
+
+            {/* Timeblocks with automatic side-by-side overlap lanes */}
+            {positioned.map(({ item: task, lane, laneCount }) => {
+              const isDraggingThis =
+                preview !== null && preview.taskId === task.id && preview.boardId === task.boardId
+              const top = (task.scheduledStartMinute - RUNWAY_START_MINUTE) * PX_PER_MINUTE
+              const height = Math.max(22, task.scheduledDurationMinutes * PX_PER_MINUTE)
+              const widthPct = 100 / laneCount
+              const leftPct = lane * widthPct
+              const accentVar = getBoardAccentCssVar(task.boardAccent)
+
+              return (
+                <div
+                  key={`${task.boardId}-${task.id}`}
+                  role="group"
+                  aria-label={`${task.title}, ${formatMinuteOfDay(task.scheduledStartMinute)} to ${formatMinuteOfDay(
+                    task.scheduledStartMinute + task.scheduledDurationMinutes,
+                  )}`}
+                  title={`${task.title} · ${formatMinuteOfDay(task.scheduledStartMinute)}–${formatMinuteOfDay(
+                    task.scheduledStartMinute + task.scheduledDurationMinutes,
+                  )}`}
+                  onPointerDown={(event) => beginBlockDrag(event, task, 'move')}
+                  style={{
+                    top,
+                    height,
+                    left: `calc(${leftPct}% + 4px)`,
+                    width: `calc(${widthPct}% - 8px)`,
+                    borderLeftColor: accentVar,
+                  }}
+                  className={cn(
+                    'group/block absolute z-10 overflow-hidden rounded-[6px] border border-l-[3px] border-line bg-surface px-2 py-1 shadow-pop transition-colors',
+                    task.editable
+                      ? 'cursor-grab touch-none hover:border-line-strong active:cursor-grabbing'
+                      : 'cursor-default',
+                    isDraggingThis && 'z-40 border-accent ring-2 ring-accent-soft',
+                  )}
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-1">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[11px] font-medium leading-tight text-ink">{task.title}</p>
+                      {task.scheduledDurationMinutes >= 45 ? (
+                        <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-muted">
+                          {formatMinuteOfDay(task.scheduledStartMinute)}–
+                          {formatMinuteOfDay(task.scheduledStartMinute + task.scheduledDurationMinutes)}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onFocusBlock(task, task.scheduledDurationMinutes)
+                        }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        aria-label={`Focus for ${task.scheduledDurationMinutes} minutes on “${task.title}”`}
+                        title={`Focus · ${task.scheduledDurationMinutes}m`}
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] border border-line bg-recessed text-accent opacity-0 transition-opacity hover:border-accent/60 focus-visible:opacity-100 group-hover/block:opacity-100 group-focus-within/block:opacity-100"
+                      >
+                        <Play className="size-2.5" fill="currentColor" aria-hidden="true" />
+                      </button>
+                      {task.editable ? (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onUnschedule(task)
+                          }}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          aria-label={`Unschedule “${task.title}” from Day Runway`}
+                          title="Unschedule block"
+                          className="inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] border border-line bg-recessed text-muted opacity-0 transition-opacity hover:border-danger/60 hover:text-danger focus-visible:opacity-100 group-hover/block:opacity-100 group-focus-within/block:opacity-100"
+                        >
+                          <X className="size-2.5" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {task.editable ? (
+                    <div
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label={`Resize “${task.title}” block`}
+                      onPointerDown={(event) => beginBlockDrag(event, task, 'resize')}
+                      className="absolute inset-x-0 bottom-0 flex h-2 cursor-ns-resize touch-none items-center justify-center"
+                    >
+                      <span className="h-0.5 w-6 rounded-full bg-line-strong opacity-0 transition-opacity group-hover/block:opacity-100" />
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
         </div>
       </div>
 
-      <p className="hidden font-mono text-meta text-muted lg:block">
-        {blocks.length === 0
-          ? 'Drag a task here or use + Schedule.'
-          : 'Drag blocks to move · pull the bottom edge to resize in 15m steps'}
+      <p className="border-t border-line bg-recessed/35 px-3.5 py-2 font-mono text-[11px] text-dim">
+        {effectiveBlocks.length === 0
+          ? 'Drag a task onto the track or click Schedule.'
+          : 'Drag to move · pull bottom edge for 15m resize.'}
       </p>
-    </section>
+    </div>
   )
 }

@@ -394,6 +394,30 @@ export function scheduleTaskInBoard(
   return { ...board, tasks }
 }
 
+export function clearScheduleInBoard(
+  board: BoardWithTasks,
+  taskId: string,
+  actorId: string,
+  now: string,
+): BoardWithTasks {
+  const tasks = cloneTasks(board.tasks)
+  const task = tasks.find((candidate) => candidate.id === taskId)
+  if (!task) throw new WorkspaceError('That task no longer exists.')
+  if (
+    task.scheduledDate === undefined &&
+    task.scheduledStartMinute === undefined &&
+    task.scheduledDurationMinutes === undefined
+  ) {
+    return board
+  }
+  delete task.scheduledDate
+  delete task.scheduledStartMinute
+  delete task.scheduledDurationMinutes
+  task.updatedBy = actorId
+  task.updatedAt = now
+  return { ...board, tasks }
+}
+
 export function addColumnInBoard(board: BoardWithTasks, title: string, columnId: string, now: string, actorId: string): BoardWithTasks {
   const name = normalizeTitle(title, 'Column name', 40)
   return {

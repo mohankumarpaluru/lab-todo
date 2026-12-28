@@ -9,10 +9,6 @@ import { Field } from './ui/bits'
 import { PasswordInput } from './ui/password-input'
 import { useWorkspace } from './workspace-provider'
 
-/**
- * Temporary passwords (bootstrap admin or admin reset) can only be used to set
- * a new password. The server blocks every other API until mustChangePassword clears.
- */
 export function ForcedPasswordChange() {
   const { session, changePassword, signOut, pushToast } = useWorkspace()
   const currentId = useId()
@@ -46,18 +42,21 @@ export function ForcedPasswordChange() {
   }
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center bg-canvas px-4 py-10">
-      <div className="absolute right-3 top-3">
-        <ThemeToggle />
+    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center px-4 py-10">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle compact />
       </div>
 
-      <div className="w-full max-w-[380px]">
-        <div className="rounded-dialog border border-line bg-surface px-6 py-7">
-          <p className="flex items-center gap-1.5 font-mono text-title font-medium tracking-[-0.02em] text-ink">
-            <span>lab</span>
-            <span className="text-muted">/</span>
-            <span>todo</span>
-          </p>
+      <div className="w-full max-w-[392px]">
+        <div className="card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal">
+          <div className="flex items-baseline justify-between">
+            <p className="flex items-center gap-1 font-mono text-[16px] font-semibold tracking-[-0.02em] text-ink">
+              <span>lab</span>
+              <span className="font-normal text-muted">/</span>
+              <span>todo</span>
+            </p>
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">required</span>
+          </div>
 
           <h1 className="mt-5 text-title font-semibold text-ink text-balance">Choose a new password</h1>
           <p className="mt-1.5 text-ui leading-relaxed text-muted text-pretty">
@@ -101,12 +100,12 @@ export function ForcedPasswordChange() {
             </Field>
 
             {errors.form ? (
-              <p role="alert" className="text-ui text-danger">
+              <p role="alert" className="text-[12px] font-medium text-danger">
                 {errors.form}
               </p>
             ) : null}
 
-            <Button type="submit" variant="primary" className="w-full" disabled={busy}>
+            <Button type="submit" variant="primary" className="lab-press w-full" disabled={busy}>
               {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
               {busy ? 'Updating password…' : 'Set new password'}
             </Button>

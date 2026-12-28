@@ -260,7 +260,7 @@ export function AdminUsers() {
 
   if (!permissions.canManageUsers) {
     return (
-      <main className="flex h-full items-center justify-center overflow-y-auto">
+      <div className="flex h-full items-center justify-center overflow-y-auto">
         <EmptyState
           message="You don’t have access to user administration."
           action={
@@ -269,7 +269,7 @@ export function AdminUsers() {
             </Button>
           }
         />
-      </main>
+      </div>
     )
   }
 
@@ -299,16 +299,17 @@ export function AdminUsers() {
   }
 
   return (
-    <main className="scroll-thin h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[1080px] px-4 pb-24 pt-7 sm:px-6 sm:pt-10">
-        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+    <div className="scroll-thin h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-[1080px] px-4 pb-28 pt-7 sm:px-6 sm:pt-10">
+        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 border-b border-line pb-5">
           <div className="flex flex-col gap-1">
-            <h1 className="text-display font-semibold tracking-[-0.015em] text-ink">Users</h1>
+            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-dim">Administration</span>
+            <h1 className="text-display font-semibold tracking-[-0.02em] text-ink">Users</h1>
             <p className="font-mono text-meta tabular-nums text-muted">
               {users.length} accounts <span aria-hidden="true">·</span> {activeCount} active
             </p>
           </div>
-          <Button variant="primary" onClick={() => setCreateOpen(true)}>
+          <Button variant="primary" onClick={() => setCreateOpen(true)} className="lab-press">
             <Plus className="size-4" aria-hidden="true" />
             New user
           </Button>
@@ -441,6 +442,6 @@ export function AdminUsers() {
         confirmLabel="Disable user"
         busy={busyId === disableTarget?.id}
       />
-    </main>
+    </div>
   )
 }

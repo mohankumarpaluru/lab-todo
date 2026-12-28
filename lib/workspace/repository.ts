@@ -84,6 +84,8 @@ export interface WorkspaceRepository {
   toggleTodayFocus(boardId: string, taskId: string, isTodayFocus: boolean): Promise<BoardWithTasks>
   /** Timeblocks a task on one local day. `scheduledStartMinute` is minutes from midnight. */
   scheduleTask(boardId: string, taskId: string, schedule: TaskSchedule): Promise<BoardWithTasks>
+  /** Removes a task's Day Runway timeblock fields. */
+  clearSchedule(boardId: string, taskId: string): Promise<BoardWithTasks>
 
   // Cross-board today
   getToday(input?: { day?: string; tzOffset?: number }): Promise<TodayPayload>

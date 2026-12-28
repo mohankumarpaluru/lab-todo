@@ -8,13 +8,13 @@ export function SetupRequired({ status }: { status: WorkspaceStatus }) {
   const missing = status.missing.length > 0 ? status.missing : ['server configuration']
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center bg-canvas px-4 py-10">
-      <div className="absolute right-3 top-3">
-        <ThemeToggle />
+    <main className="lab-canvas-bg relative flex min-h-dvh items-center justify-center px-4 py-10">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle compact />
       </div>
 
       <div className="w-full max-w-[440px]">
-        <div className="rounded-dialog border border-line bg-surface px-6 py-7">
+        <div className="card-specular rounded-[14px] border border-line-strong bg-surface p-6 shadow-modal">
           <p className="flex items-center gap-1.5 font-mono text-title font-medium tracking-[-0.02em] text-ink">
             <span>lab</span>
             <span className="text-muted">/</span>

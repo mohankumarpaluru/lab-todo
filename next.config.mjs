@@ -37,6 +37,7 @@ const nextConfig = {
       // Paths here are relative to basePath (/todo) unless marked otherwise.
       { source: '/:path*', headers: securityHeaders },
       { source: '/', headers: noStoreHeaders },
+      { source: '/today', headers: noStoreHeaders },
       { source: '/login', headers: noStoreHeaders },
       { source: '/boards/:path*', headers: noStoreHeaders },
       { source: '/admin/:path*', headers: noStoreHeaders },

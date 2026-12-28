@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Check,
-  Copy,
+  Layers,
   LayoutGrid,
   ListTodo,
   Maximize2,
@@ -12,26 +13,25 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Search,
   SkipForward,
-  Timer,
   Undo2,
   Volume2,
   VolumeX,
-  Zap,
 } from 'lucide-react'
 import { accentDotClass } from '@/lib/workspace/accents'
 import { formatDuration } from '@/lib/workspace/dates'
 import type { BoardAccent, TodayPayload } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { QuickCaptureDialog } from '../quick-capture-dialog'
+import { SessionTicketToast } from '../session-ticket-toast'
+import { StandupPopoverContent } from '../standup-popover'
 import { IconButton } from '../ui/button'
 import { Popover } from '../ui/floating'
-import { useWorkspace, type Route } from '../workspace-provider'
+import { useWorkspace } from '../workspace-provider'
 import { useFocus } from './focus-provider'
 import { Odometer } from './odometer'
 
-const SPRING = { type: 'spring' as const, stiffness: 480, damping: 40, mass: 0.8 }
+const SPRING = { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.88 }
 
 function formatDayHeading(day: string): string {
   const [year, month, date] = day.split('-').map(Number)
@@ -81,138 +81,35 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function MiniRing({ progress }: { progress: number }) {
+function MiniRing({ progress, running }: { progress: number; running: boolean }) {
   const radius = 9
   const circumference = 2 * Math.PI * radius
   const clamped = Math.max(0, Math.min(1, progress))
   return (
-    <svg viewBox="0 0 24 24" className="size-[22px] shrink-0 text-accent" aria-hidden="true">
-      <circle cx="12" cy="12" r={radius} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.5" />
-      <circle
-        cx="12"
-        cy="12"
-        r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        strokeDasharray={circumference}
-        strokeDashoffset={circumference * (1 - clamped)}
-        transform="rotate(-90 12 12)"
-        style={{ transition: 'stroke-dashoffset 320ms linear' }}
+    <div className="relative flex size-[22px] shrink-0 items-center justify-center">
+      <svg viewBox="0 0 24 24" className="size-[22px] text-accent" aria-hidden="true">
+        <circle cx="12" cy="12" r={radius} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.5" />
+        <circle
+          cx="12"
+          cy="12"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - clamped)}
+          transform="rotate(-90 12 12)"
+          style={{ transition: 'stroke-dashoffset 320ms linear' }}
+        />
+      </svg>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'absolute size-1.5 rounded-full bg-accent',
+          running && 'animate-led-pulse',
+        )}
       />
-    </svg>
-  )
-}
-
-function DockNavButton({
-  active,
-  icon: Icon,
-  label,
-  onClick,
-}: {
-  active: boolean
-  icon: typeof ListTodo
-  label: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? 'page' : undefined}
-      aria-label={label}
-      className={cn(
-        'inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-ui font-medium transition-colors duration-[120ms] sm:px-2.5',
-        active ? 'bg-raised text-ink' : 'text-muted hover:bg-raised hover:text-ink',
-      )}
-    >
-      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="hidden sm:inline">{label}</span>
-    </button>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-card border border-line bg-canvas px-2.5 py-2">
-      <p className="font-mono text-title font-semibold leading-5 tabular-nums text-ink">{value}</p>
-      <p className="text-meta text-muted">{label}</p>
-    </div>
-  )
-}
-
-function TodayLogCard({
-  payload,
-  copied,
-  onCopy,
-}: {
-  payload: TodayPayload | null
-  copied: boolean
-  onCopy: () => void
-}) {
-  if (!payload) {
-    return <p className="w-[300px] p-1 text-ui text-muted">Loading today’s log…</p>
-  }
-  return (
-    <div className="flex w-[300px] max-w-[76vw] flex-col gap-3.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-ui font-semibold text-ink">Today’s log</h3>
-        <span className="font-mono text-meta text-muted">{formatDayHeading(payload.day)}</span>
-      </div>
-
-      <div className="grid grid-cols-3 gap-1.5">
-        <Stat label="Done" value={String(payload.completedToday.length)} />
-        <Stat label="Focus" value={formatDuration(payload.focus.seconds)} />
-        <Stat label="Pomodoros" value={String(payload.focus.pomodoros)} />
-      </div>
-
-      <section className="flex flex-col gap-1.5" aria-label="Completed today">
-        <h4 className="text-meta font-medium text-muted">Completed</h4>
-        {payload.completedToday.length === 0 ? (
-          <p className="text-ui text-muted">Nothing completed yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {payload.completedToday.map((task) => (
-              <li key={`${task.boardId}-${task.id}`} className="flex min-w-0 items-center gap-1.5 text-ui text-ink">
-                <Check className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{task.title}</span>
-                <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', accentDotClass(task.boardAccent))} />
-                <span className="max-w-[88px] shrink-0 truncate text-meta text-muted">{task.boardTitle}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="flex flex-col gap-1.5" aria-label="Focus sessions">
-        <h4 className="text-meta font-medium text-muted">Focus sessions</h4>
-        {payload.focus.entries.length === 0 ? (
-          <p className="text-ui text-muted">No focus logged yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {payload.focus.entries.map((entry) => (
-              <li key={`${entry.boardId}-${entry.taskId}`} className="flex min-w-0 items-center gap-1.5 text-ui text-ink">
-                <Timer className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-                <span className="shrink-0 font-mono text-meta tabular-nums text-muted">
-                  {formatDuration(entry.seconds)}
-                  {entry.pomodoros > 0 ? ` · ${entry.pomodoros}×` : ''}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <button
-        type="button"
-        onClick={onCopy}
-        className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-card border border-line bg-surface px-3 text-ui font-medium text-ink transition-colors duration-[120ms] hover:border-line-strong hover:bg-raised"
-      >
-        {copied ? <Check className="size-3.5 text-accent" aria-hidden="true" /> : <Copy className="size-3.5 text-muted" aria-hidden="true" />}
-        {copied ? 'Copied standup' : 'Copy as Markdown Standup'}
-      </button>
     </div>
   )
 }
@@ -227,7 +124,7 @@ function UndoBarItem({ message, durationMs, onUndo }: { message: string; duratio
       transition={{ ...SPRING, opacity: { duration: 0.16 } }}
       role="status"
       aria-live="polite"
-      className="pointer-events-auto relative overflow-hidden rounded-full border border-line bg-surface shadow-pop"
+      className="pointer-events-auto relative overflow-hidden rounded-full border border-line-strong bg-dock shadow-modal"
     >
       <div className="flex h-10 items-center gap-1 pl-4 pr-1.5">
         <span className="text-ui font-medium text-ink">{message}</span>
@@ -240,10 +137,9 @@ function UndoBarItem({ message, durationMs, onUndo }: { message: string; duratio
           Undo
         </button>
       </div>
-      {/* Hairline countdown mirrors the 5-second undo window. */}
       <motion.span
         aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 h-px origin-left bg-accent"
+        className="absolute inset-x-0 bottom-0 h-[2px] origin-left bg-accent"
         initial={{ scaleX: 1 }}
         animate={{ scaleX: 0 }}
         transition={{ duration: durationMs / 1000, ease: 'linear' }}
@@ -252,19 +148,26 @@ function UndoBarItem({ message, durationMs, onUndo }: { message: string; duratio
   )
 }
 
-const ROUTE_BOARD: Route['name'] = 'board'
-
 interface FocusDockProps {
-  onOpenPalette: () => void
-  /** The current route's accent, used when no task is attached. */
   accent: BoardAccent
 }
 
-export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
-  const workspace = useWorkspace()
+export function FocusDock({ accent }: FocusDockProps) {
+  const {
+    route,
+    today,
+    undoBar,
+    undoPendingDelete,
+    pushToast,
+    openTriage,
+    openShutdown,
+    captureOpen,
+    setCaptureOpen,
+    rhythmHistory,
+    activeTicket,
+    dismissTicket,
+  } = useWorkspace()
   const focus = useFocus()
-  const { route, navigate, today, undoBar, undoPendingDelete, pushToast, openTriage } = workspace
-  const [captureOpen, setCaptureOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<number | null>(null)
 
@@ -281,6 +184,17 @@ export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
   const doneCount = today?.completedToday.length ?? 0
   const summaryLabel = `${doneCount} done · ${formatDuration(today?.focus.seconds ?? 0)}`
   const active = focus.active
+  const hasEditableBoard = Boolean(today?.boards.some((item) => item.editable))
+
+  const triageCount = useMemo(() => {
+    if (!today) return 0
+    return today.attachable.filter((task) => {
+      if (!task.editable || task.completed || task.isTodayFocus) return false
+      const overdue = task.dueDate !== null && task.dueDate < today.day
+      const title = task.columnTitle.trim().toLowerCase()
+      return overdue || title === 'backlog' || title === 'todo' || title === 'to do' || title === 'inbox' || !task.dueDate
+    }).length
+  }, [today])
 
   async function handleCopyStandup() {
     if (!today) return
@@ -300,17 +214,27 @@ export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
     focus.openStage()
   }
 
-  const isBoards = route.name === 'dashboard' || route.name === ROUTE_BOARD
+  const isBoards = route.name === 'dashboard' || route.name === 'board'
+  const isToday = route.name === 'today'
 
   return (
     <>
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[72] flex flex-col items-center gap-2 px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {/* Thermal Session Ticket receipt toast above the dock */}
+        <AnimatePresence initial={false}>
+          {activeTicket ? (
+            <SessionTicketToast key={activeTicket.id} ticket={activeTicket} onDismiss={dismissTicket} />
+          ) : null}
+        </AnimatePresence>
+
+        {/* Soft-delete 5s Undo pill */}
         <AnimatePresence initial={false}>
           {undoBar ? (
             <UndoBarItem key={undoBar.id} message={undoBar.message} durationMs={undoBar.durationMs} onUndo={undoPendingDelete} />
           ) : null}
         </AnimatePresence>
 
+        {/* Floating Dynamic Focus Island */}
         <motion.div
           layout
           data-accent={dockAccent}
@@ -327,20 +251,40 @@ export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
                 exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.12 } }}
                 transition={{ ...SPRING, opacity: { duration: 0.16 } }}
                 aria-label="Active focus timer"
-                className="flex h-12 max-w-full items-center gap-1 rounded-full border border-line bg-surface/95 pl-3 pr-1.5 shadow-pop backdrop-blur"
+                className="flex h-12 max-w-full items-center gap-1 rounded-full border border-line-strong bg-dock/95 pl-3 pr-1.5 shadow-modal backdrop-blur"
               >
-                <span className="inline-flex min-w-0 max-w-[92px] items-center gap-1.5 sm:max-w-[190px]">
+                <span className="inline-flex min-w-0 max-w-[92px] items-center gap-1.5 sm:max-w-[180px]">
                   <span
                     aria-hidden="true"
                     className={cn('size-2 shrink-0 rounded-full', accentDotClass(attachment?.accent ?? accent))}
                   />
-                  <span className="truncate text-ui font-medium text-ink">{attachment?.title ?? 'Free focus'}</span>
+                  <span className="truncate text-[13px] font-medium text-ink">
+                    {attachment?.title ?? focus.state.sessionLabel ?? 'Free focus'}
+                  </span>
                 </span>
 
                 <span className="ml-1 flex items-center gap-2">
-                  <MiniRing progress={focus.progress} />
-                  <Odometer value={focus.display} className="text-title text-ink" />
+                  <MiniRing progress={focus.progress} running={running} />
+                  <Odometer value={focus.display} className="text-[15px] font-medium text-ink" />
                 </span>
+
+                {focus.state.mode === 'pomodoro' ? (
+                  <span className="ml-0.5 hidden items-center gap-1 sm:inline-flex" aria-hidden="true">
+                    {[0, 1, 2, 3].map((idx) => (
+                      <span
+                        key={idx}
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          idx < focus.state.cycleCount ? 'bg-accent' : 'bg-line-strong',
+                        )}
+                      />
+                    ))}
+                  </span>
+                ) : (
+                  <span className="ml-0.5 hidden rounded-[4px] border border-line bg-recessed px-1 font-mono text-[9px] text-dim sm:inline-flex">
+                    SW
+                  </span>
+                )}
 
                 <span className="ml-0.5 flex items-center gap-0.5">
                   <button
@@ -391,62 +335,88 @@ export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
                 exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.12 } }}
                 transition={{ ...SPRING, opacity: { duration: 0.16 } }}
                 aria-label="Focus dock"
-                className="flex h-12 max-w-full items-center gap-0.5 rounded-full border border-line bg-surface/95 pl-1.5 pr-1.5 shadow-pop backdrop-blur"
+                className="flex h-12 max-w-full items-center gap-0.5 rounded-full border border-line-strong bg-dock/95 px-1.5 shadow-modal backdrop-blur"
               >
                 <nav aria-label="Primary" className="flex shrink-0 items-center gap-0.5">
-                  <DockNavButton
-                    active={route.name === 'today'}
-                    icon={ListTodo}
-                    label="Today"
-                    onClick={() => navigate({ name: 'today' })}
-                  />
-                  <DockNavButton active={isBoards} icon={LayoutGrid} label="Boards" onClick={() => navigate({ name: 'dashboard' })} />
+                  <Link
+                    href="/today"
+                    aria-current={isToday ? 'page' : undefined}
+                    className={cn(
+                      'inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-[120ms]',
+                      isToday ? 'bg-raised text-ink' : 'text-muted hover:bg-raised/70 hover:text-ink',
+                    )}
+                  >
+                    <ListTodo className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="hidden sm:inline">Today</span>
+                  </Link>
+                  <Link
+                    href="/"
+                    aria-current={isBoards ? 'page' : undefined}
+                    className={cn(
+                      'inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-[120ms]',
+                      isBoards ? 'bg-raised text-ink' : 'text-muted hover:bg-raised/70 hover:text-ink',
+                    )}
+                  >
+                    <LayoutGrid className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="hidden sm:inline">Boards</span>
+                  </Link>
                 </nav>
 
                 <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-line sm:mx-1" />
 
-                <IconButton label="Search boards and tasks" onClick={onOpenPalette} className="shrink-0 rounded-full">
-                  <Search className="size-3.5" aria-hidden="true" />
-                </IconButton>
+                {hasEditableBoard ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setCaptureOpen(true)}
+                      aria-label="Quick capture a task"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium text-ink transition-colors duration-[120ms] hover:bg-raised sm:px-2.5"
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">Capture</span>
+                    </button>
 
-                {today?.boards.some((item) => item.editable) ? (
-                  <IconButton
-                    label="Triage overdue and Backlog tasks"
-                    onClick={openTriage}
-                    className="hidden shrink-0 rounded-full sm:inline-flex"
-                  >
-                    <Zap className="size-3.5" aria-hidden="true" />
-                  </IconButton>
+                    <button
+                      type="button"
+                      onClick={openTriage}
+                      aria-label="Open Rapid-Fire Triage Deck"
+                      className="hidden h-8 shrink-0 items-center gap-1 rounded-full px-2 text-[13px] font-medium text-muted transition-colors duration-[120ms] hover:bg-raised hover:text-ink sm:inline-flex"
+                    >
+                      <Layers className="size-3.5" aria-hidden="true" />
+                      <span className="hidden lg:inline">Triage</span>
+                      {triageCount > 0 ? (
+                        <span className="rounded-full bg-raised px-1.5 font-mono text-[10px] tabular-nums text-ink">
+                          {triageCount}
+                        </span>
+                      ) : null}
+                    </button>
+                  </>
                 ) : null}
 
-                <button
-                  type="button"
-                  onClick={() => setCaptureOpen(true)}
-                  aria-label="Quick capture a task"
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-ui font-medium text-ink transition-colors duration-[120ms] hover:bg-raised sm:px-2.5"
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Capture</span>
-                </button>
-
-                <span aria-hidden="true" className="mx-0.5 hidden h-5 w-px shrink-0 bg-line sm:block sm:mx-1" />
+                <span aria-hidden="true" className="mx-0.5 hidden h-5 w-px shrink-0 bg-line sm:mx-1 sm:block" />
 
                 <Popover
                   label="Today’s log"
                   align="end"
-                  minWidth={320}
+                  minWidth={340}
                   className="p-3.5"
                   renderTrigger={(props) => (
                     <button
                       {...props}
                       aria-label={`Today’s log: ${summaryLabel}. Open log`}
-                      className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-2 font-mono text-meta tabular-nums text-muted transition-colors duration-[120ms] hover:bg-raised hover:text-ink"
+                      className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-2 font-mono text-[11px] tabular-nums text-muted transition-colors duration-[120ms] hover:bg-raised hover:text-ink"
                     >
                       {summaryLabel}
                     </button>
                   )}
                 >
-                  <TodayLogCard payload={today} copied={copied} onCopy={() => void handleCopyStandup()} />
+                  <StandupPopoverContent
+                    payload={today}
+                    rhythmHistory={rhythmHistory}
+                    copied={copied}
+                    onCopy={() => void handleCopyStandup()}
+                    onOpenShutdown={openShutdown}
+                  />
                 </Popover>
 
                 <IconButton
@@ -465,7 +435,7 @@ export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
                 <button
                   type="button"
                   onClick={launchFocus}
-                  className="ml-0.5 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3 text-ui font-medium text-on-accent transition-[background-color,transform] duration-[120ms] hover:bg-accent/90 active:scale-[0.98]"
+                  className="lab-press ml-0.5 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3 text-[13px] font-medium text-on-accent hover:opacity-90"
                 >
                   <Play className="size-3.5" fill="currentColor" aria-hidden="true" />
                   Focus
@@ -476,11 +446,13 @@ export function FocusDock({ onOpenPalette, accent }: FocusDockProps) {
         </motion.div>
       </div>
 
-      <QuickCaptureDialog
-        open={captureOpen}
-        onClose={() => setCaptureOpen(false)}
-        defaultBoardId={route.name === 'board' ? route.boardId : null}
-      />
+      {hasEditableBoard ? (
+        <QuickCaptureDialog
+          open={captureOpen}
+          onClose={() => setCaptureOpen(false)}
+          defaultBoardId={route.name === 'board' ? route.boardId : null}
+        />
+      ) : null}
     </>
   )
 }
