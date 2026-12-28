@@ -1,0 +1,272 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { Columns3, Download, FileJson, FileText, List, MoreHorizontal, Pencil, Plus, Trash2, UserPlus } from 'lucide-react'
+import { WorkspaceError } from '@/lib/workspace/errors'
+import { saveExportFile } from '@/lib/workspace/export'
+import { filterTasks, isFilterActive } from '@/lib/workspace/filters'
+import { getRepository } from '@/lib/workspace/repository-instance'
+import { BoardTitleDialog } from './board-dialogs'
+import { CreateTaskDialog } from './create-task-dialog'
+import { FilterChips } from './filters'
+import { KanbanBoard } from './kanban-board'
+import { ListView } from './list-view'
+import { ShareModal } from './share-modal'
+import { TaskPanel } from './task-panel'
+import { Button, IconButton } from './ui/button'
+import { EmptyState } from './ui/bits'
+import { ConfirmDialog } from './ui/dialog'
+import { Menu } from './ui/floating'
+import { Segmented } from './ui/segmented'
+import { useWorkspace } from './workspace-provider'
+
+export function BoardView() {
+  const {
+    board,
+    boardLoading,
+    permissions,
+    viewMode,
+    setViewMode,
+    filters,
+    clearFilters,
+    renameBoard,
+    deleteBoard,
+    pushToast,
+    quickAdd,
+  } = useWorkspace()
+
+  const [shareOpen, setShareOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const lastQuickAddTick = useRef(quickAdd.tick)
+  const boardId = board?.id ?? null
+
+  useEffect(() => {
+    setShareOpen(false)
+    setRenameOpen(false)
+    setDeleteOpen(false)
+    setCreateOpen(false)
+  }, [boardId])
+
+  // In Kanban view the board handles "N" with its inline quick-add input; in List view we open this dialog.
+  useEffect(() => {
+    if (quickAdd.tick === lastQuickAddTick.current) return
+    lastQuickAddTick.current = quickAdd.tick
+    if (viewMode === 'list' && permissions.canEditTasks) setCreateOpen(true)
+  }, [quickAdd, viewMode, permissions.canEditTasks])
+
+  if (!board) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        {boardLoading ? <p className="font-mono text-meta text-muted">Loading board…</p> : null}
+      </div>
+    )
+  }
+
+  const canEdit = permissions.canEditTasks
+  const canManage = permissions.canManageBoard
+  const hasAnyTasks = board.tasks.length > 0
+  const filtersActive = isFilterActive(filters)
+  const visibleTasks = filterTasks(board.tasks, filters)
+  const openCount = board.tasks.filter((task) => !task.completed).length
+  const doneCount = board.tasks.length - openCount
+  const donePercent = board.tasks.length > 0 ? Math.round((doneCount / board.tasks.length) * 100) : 0
+  const showEmpty = !hasAnyTasks || (filtersActive && visibleTasks.length === 0)
+
+  async function handleExport(format: 'json' | 'markdown') {
+    if (!board) return
+    try {
+      const exported = await getRepository().exportBoard(board.id, format)
+      saveExportFile(exported.filename, exported.content, exported.format)
+      pushToast({ message: `Exported ${exported.filename}` })
+    } catch (error) {
+      pushToast({
+        message: error instanceof WorkspaceError ? error.message : 'That board could not be exported.',
+        tone: 'danger',
+      })
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      <div className="relative shrink-0 border-b border-line px-4 pb-3 pt-5 sm:px-6 sm:pt-6">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="text-balance text-display font-semibold leading-[1.2] tracking-[-0.015em] text-ink">{board.title}</h1>
+            <p className="font-mono text-meta tabular-nums text-muted">
+              {openCount} open <span aria-hidden="true">·</span> {doneCount} done
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+            {canEdit ? (
+              <Button variant="primary" size="sm" aria-label="New task" onClick={() => setCreateOpen(true)}>
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">New task</span>
+              </Button>
+            ) : null}
+
+            {canManage ? (
+              <>
+                <Button variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={() => setShareOpen(true)}>
+                  <UserPlus className="size-4" aria-hidden="true" />
+                  Share
+                </Button>
+                <IconButton label="Share board" className="sm:hidden" onClick={() => setShareOpen(true)}>
+                  <UserPlus className="size-4" aria-hidden="true" />
+                </IconButton>
+              </>
+            ) : null}
+
+            <Menu
+              align="end"
+              label="Export board"
+              minWidth={190}
+              renderTrigger={(props) => (
+                <button
+                  {...props}
+                  aria-label="Export board"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-card px-2 text-ui font-medium text-muted transition-colors duration-[120ms] hover:bg-raised hover:text-ink sm:px-2.5"
+                >
+                  <Download className="size-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Export</span>
+                </button>
+              )}
+              entries={[
+                { id: 'export-md', label: 'Download Markdown', icon: FileText, onSelect: () => handleExport('markdown') },
+                { id: 'export-json', label: 'Download JSON', icon: FileJson, onSelect: () => handleExport('json') },
+              ]}
+            />
+
+            {canManage ? (
+              <Menu
+                align="end"
+                label="Board actions"
+                minWidth={184}
+                renderTrigger={(props) => (
+                  <IconButton {...props} label="Board actions">
+                    <MoreHorizontal className="size-4" aria-hidden="true" />
+                  </IconButton>
+                )}
+                entries={[
+                  { id: 'rename', label: 'Rename board', icon: Pencil, onSelect: () => setRenameOpen(true) },
+                  { type: 'separator', id: 'board-sep' },
+                  { id: 'delete', label: 'Delete board', icon: Trash2, danger: true, onSelect: () => setDeleteOpen(true) },
+                ]}
+              />
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-3 md:hidden">
+          <Segmented
+            size="sm"
+            ariaLabel="Board view"
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: 'kanban', label: 'Kanban', icon: Columns3 },
+              { value: 'list', label: 'List', icon: List },
+            ]}
+          />
+        </div>
+
+        <FilterChips className="mt-3" />
+
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-px left-0 h-[2px] rounded-r-full bg-accent transition-[width] duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
+          style={{ width: `${donePercent}%` }}
+        />
+      </div>
+
+      {board.sizeWarning ? (
+        <div
+          role="status"
+          className="shrink-0 border-b border-line bg-raised px-4 py-1.5 font-mono text-meta leading-relaxed text-muted sm:px-6"
+        >
+          {`This board file is ${Math.round(board.sizeWarning.sizeBytes / 1024)} KB — nearing GitHub’s 1 MB Contents API limit. Consider archiving finished tasks.`}
+        </div>
+      ) : null}
+
+      {showEmpty ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          {!hasAnyTasks ? (
+            <EmptyState
+              message="This board has no tasks yet."
+              action={
+                canEdit ? (
+                  <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Add a task
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <EmptyState
+              message="No tasks match these filters."
+              action={
+                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              }
+            />
+          )}
+        </div>
+      ) : viewMode === 'kanban' ? (
+        <KanbanBoard board={board} canEdit={canEdit} canManageBoard={canManage} />
+      ) : (
+        <ListView board={board} canEdit={canEdit} onAddTask={() => setCreateOpen(true)} />
+      )}
+
+      {canManage ? (
+        <ShareModal
+          board={
+            shareOpen
+              ? { id: board.id, title: board.title, ownerId: board.ownerId, shares: board.shares }
+              : null
+          }
+          onClose={() => setShareOpen(false)}
+        />
+      ) : null}
+
+      <BoardTitleDialog
+        open={renameOpen && canManage}
+        mode="rename"
+        initialTitle={board.title}
+        initialAccent={board.accent}
+        onClose={() => setRenameOpen(false)}
+        onSubmit={async (title, accent) => {
+          await renameBoard(board.id, title, accent)
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteOpen && canManage}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={async () => {
+          setDeleting(true)
+          await deleteBoard(board.id)
+          setDeleting(false)
+          setDeleteOpen(false)
+        }}
+        title="Delete board?"
+        description={`“${board.title}” and its ${board.tasks.length} ${board.tasks.length === 1 ? 'task' : 'tasks'} will be permanently removed.`}
+        confirmLabel="Delete board"
+        busy={deleting}
+      />
+
+      <CreateTaskDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        defaultBoardId={board.id}
+        lockBoard
+      />
+
+      <TaskPanel />
+    </div>
+  )
+}

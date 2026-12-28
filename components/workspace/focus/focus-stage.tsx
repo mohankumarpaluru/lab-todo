@@ -1,0 +1,632 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { Minimize2, Pause, Play, RotateCcw, SkipForward, Volume2, VolumeX } from 'lucide-react'
+import { accentDotClass } from '@/lib/workspace/accents'
+import { toggleChecklistItem } from '@/lib/workspace/checklist'
+import { formatDueDate } from '@/lib/workspace/dates'
+import { getRepository } from '@/lib/workspace/repository-instance'
+import { cn } from '@/lib/utils'
+import { MarkdownContent } from '../markdown-content'
+import { Button, IconButton } from '../ui/button'
+import { Kbd } from '../ui/bits'
+import { useScrollLock } from '../ui/dialog'
+import { Segmented } from '../ui/segmented'
+import { useWorkspace } from '../workspace-provider'
+import { FOCUS_PRESETS, useFocus, type FocusMode } from './focus-provider'
+import { Odometer } from './odometer'
+import { Scratchpad } from './scratchpad'
+
+const DIAL_TICKS = Array.from({ length: 60 }, (_, index) => index)
+
+function FocusDial({ progress }: { progress: number }) {
+  const radius = 88
+  const circumference = 2 * Math.PI * radius
+  const clamped = Math.max(0, Math.min(1, progress))
+  return (
+    <svg viewBox="0 0 240 240" className="absolute inset-0 size-full" aria-hidden="true">
+      <defs>
+        <radialGradient id="focus-dial-face" cx="50%" cy="36%" r="72%">
+          <stop offset="0%" stopColor="var(--bg-surface)" />
+          <stop offset="68%" stopColor="var(--bg-surface)" />
+          <stop offset="100%" stopColor="var(--bg-raised)" />
+        </radialGradient>
+      </defs>
+      {/* Recessed instrument face: a crisp 1px rim just inside the tick ring. */}
+      <circle cx="120" cy="120" r="92" fill="url(#focus-dial-face)" stroke="var(--border)" strokeWidth="1" />
+      <circle cx="120" cy="120" r="90.5" fill="none" stroke="var(--bg-raised)" strokeWidth="1" />
+      {DIAL_TICKS.map((tick) => {
+        const major = tick % 5 === 0
+        const angle = (tick * 6 * Math.PI) / 180
+        const inner = major ? 97 : 104
+        const outer = 112
+        const sin = Math.sin(angle)
+        const cos = Math.cos(angle)
+        return (
+          <line
+            key={tick}
+            x1={120 + sin * inner}
+            y1={120 - cos * inner}
+            x2={120 + sin * outer}
+            y2={120 - cos * outer}
+            stroke="currentColor"
+            strokeWidth={major ? 1.8 : 1}
+            strokeLinecap="round"
+            className={major ? 'text-line-strong' : 'text-line'}
+          />
+        )
+      })}
+      <circle cx="120" cy="120" r={radius} fill="none" stroke="currentColor" strokeOpacity="0.16" strokeWidth="2.5" className="text-accent" />
+      <circle
+        cx="120"
+        cy="120"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={circumference * (1 - clamped)}
+        transform="rotate(-90 120 120)"
+        className="text-accent"
+        style={{ transition: 'stroke-dashoffset 340ms linear' }}
+      />
+    </svg>
+  )
+}
+
+function PresetButton({
+  active,
+  children,
+  onClick,
+}: {
+  active: boolean
+  children: React.ReactNode
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        'inline-flex h-8 items-center rounded-full border px-3 text-ui font-medium transition-colors duration-[120ms]',
+        active
+          ? 'border-accent bg-accent-soft text-ink'
+          : 'border-line text-muted hover:border-line-strong hover:text-ink',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+export function FocusStage() {
+  const focus = useFocus()
+  const { today, board, updateTask, createTask, permissions } = useWorkspace()
+  const { state, stageOpen: open } = focus
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [panel, setPanel] = useState<'tasks' | 'scratchpad'>('tasks')
+  const [descriptionOverride, setDescriptionOverride] = useState<string | null>(null)
+  /** Mirrors descriptionOverride synchronously so rapid checkbox clicks never toggle a stale copy. */
+  const descriptionOverrideRef = useRef<string | null>(null)
+  const draftRef = useRef('')
+  const focusRef = useRef(focus)
+  focusRef.current = focus
+
+  useScrollLock(open)
+
+  const attachment = state.attachment
+  const attachmentKey = attachment ? `${attachment.boardId}:${attachment.taskId}` : null
+
+  const attachedTask = attachment
+    ? (board?.id === attachment.boardId ? board.tasks.find((task) => task.id === attachment.taskId) : undefined) ??
+      today?.attachable.find((task) => task.boardId === attachment.boardId && task.id === attachment.taskId) ??
+      today?.tasks.find((task) => task.boardId === attachment.boardId && task.id === attachment.taskId) ??
+      today?.completedToday.find((task) => task.boardId === attachment.boardId && task.id === attachment.taskId) ??
+      null
+    : null
+
+  // Switching attachment closes any in-progress description edit.
+  useEffect(() => {
+    setEditing(false)
+    draftRef.current = ''
+    setDraft('')
+    descriptionOverrideRef.current = null
+    setDescriptionOverride(null)
+  }, [attachmentKey])
+
+  const description = attachedTask ? (descriptionOverride ?? attachedTask.description) : ''
+
+  // Drop the local override once the board's copy catches up.
+  useEffect(() => {
+    if (descriptionOverride !== null && attachedTask && attachedTask.description === descriptionOverride) {
+      descriptionOverrideRef.current = null
+      setDescriptionOverride(null)
+    }
+  }, [attachedTask, descriptionOverride])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const typing =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      const current = focusRef.current
+      if (event.key === 'Escape') {
+        if (document.querySelector('[data-floating-menu]') || document.querySelector('[data-floating-popover]')) return
+        event.preventDefault()
+        current.closeStage()
+        return
+      }
+      if (typing) return
+      if (event.code === 'Space') {
+        event.preventDefault()
+        current.toggle()
+      } else if (event.key === 'r' || event.key === 'R') {
+        event.preventDefault()
+        current.reset()
+      } else if (event.key === 'j' || event.key === 'J') {
+        event.preventDefault()
+        setPanel((previous) => (previous === 'tasks' ? 'scratchpad' : 'tasks'))
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open])
+
+  function startEditing() {
+    setDraft(description)
+    draftRef.current = description
+    setEditing(true)
+  }
+
+  function saveDescription() {
+    if (!attachment || !attachedTask) {
+      setEditing(false)
+      return
+    }
+    const next = draftRef.current
+    if (next !== attachedTask.description) {
+      void updateTask(attachment.boardId, attachment.taskId, { description: next })
+    }
+    const override = next === attachedTask.description ? null : next
+    descriptionOverrideRef.current = override
+    setDescriptionOverride(override)
+    setEditing(false)
+  }
+
+  function toggleDescriptionItem(index: number) {
+    if (!attachment || !attachedTask || !editable) return
+    const current = descriptionOverrideRef.current ?? attachedTask.description
+    const next = toggleChecklistItem(current, index)
+    if (next === current) return
+    descriptionOverrideRef.current = next
+    setDescriptionOverride(next)
+    void updateTask(attachment.boardId, attachment.taskId, { description: next })
+  }
+
+  async function resolvePromotionTarget(): Promise<{ boardId: string; columnId: string; columnTitle: string } | null> {
+    const pick = async (boardId: string) => {
+      const loaded = board?.id === boardId ? board : await getRepository().getBoard(boardId).catch(() => null)
+      if (!loaded) return null
+      const openColumns = loaded.columns.filter((column) => !column.isDone)
+      const preferred =
+        openColumns.find((column) => /^backlog$/i.test(column.title.trim())) ??
+        openColumns.find((column) => /^(todo|to do)$/i.test(column.title.trim())) ??
+        openColumns[0]
+      return preferred ? { boardId: loaded.id, columnId: preferred.id, columnTitle: preferred.title } : null
+    }
+    if (attachment?.editable) {
+      const target = await pick(attachment.boardId)
+      if (target) return target
+    }
+    if (board && permissions.canEditTasks) {
+      const target = await pick(board.id)
+      if (target) return target
+    }
+    for (const candidate of today?.boards ?? []) {
+      if (!candidate.editable) continue
+      const target = await pick(candidate.id)
+      if (target) return target
+    }
+    return null
+  }
+
+  async function promoteScratchLine(title: string): Promise<string | null> {
+    const target = await resolvePromotionTarget()
+    if (!target) return null
+    const created = await createTask({ boardId: target.boardId, columnId: target.columnId, title })
+    return created ? target.columnTitle : null
+  }
+
+  const running = state.status === 'running'
+  const isPomodoro = state.mode === 'pomodoro'
+  const phaseLabel = isPomodoro ? (state.phase === 'focus' ? 'Focus' : 'Break') : 'Stopwatch'
+  const accent = attachment?.accent ?? 'terracotta'
+  const attachable = today?.attachable ?? []
+  // The attachment carries the server-resolved edit right for its own board, which
+  // also covers tasks opened from Today where no board is currently loaded.
+  const editable = Boolean(attachment?.editable)
+  const canPromote = Boolean(
+    editable || permissions.canEditTasks || today?.boards.some((candidate) => candidate.editable),
+  )
+
+  return (
+    <AnimatePresence>
+      {open ? (
+        <motion.div
+          key="focus-stage"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Focus stage"
+          data-accent={accent}
+          initial={{ opacity: 0, scale: 0.985 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.99, transition: { duration: 0.14 } }}
+          transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+          className="scroll-thin fixed inset-0 z-[85] flex flex-col overflow-y-auto bg-canvas text-ink outline-none"
+          style={{
+            backgroundImage:
+              'radial-gradient(52% 360px at 34% 0%, rgb(var(--accent-rgb) / var(--wash-alpha)), transparent 72%)',
+            backgroundRepeat: 'no-repeat',
+          }}
+        >
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pb-2 pt-5 sm:px-8">
+            <p className="flex items-center gap-1.5 font-mono text-ui font-medium tracking-[-0.02em] text-ink">
+              <span>lab</span>
+              <span className="text-muted">/</span>
+              <span className="text-muted">focus</span>
+            </p>
+            <div className="flex items-center gap-1.5">
+              <Segmented
+                size="sm"
+                ariaLabel="Focus timer mode"
+                value={state.mode}
+                onChange={(mode) => focus.selectMode(mode as FocusMode)}
+                options={[
+                  { value: 'pomodoro', label: 'Pomodoro' },
+                  { value: 'stopwatch', label: 'Stopwatch' },
+                ]}
+              />
+              <button
+                type="button"
+                onClick={() => focus.setAudioEnabled(!focus.audioEnabled)}
+                aria-pressed={focus.audioEnabled}
+                aria-label={focus.audioEnabled ? 'Audio on. Mute sounds' : 'Audio off. Unmute sounds'}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-surface px-2.5 text-ui font-medium transition-colors duration-[120ms] hover:border-line-strong',
+                  focus.audioEnabled ? 'text-ink' : 'text-muted',
+                )}
+              >
+                {focus.audioEnabled ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />}
+                <span className="hidden sm:inline">{focus.audioEnabled ? 'Audio on' : 'Audio off'}</span>
+              </button>
+              <Button variant="ghost" size="sm" onClick={focus.endSession}>
+                End focus
+              </Button>
+              <IconButton label="Collapse focus stage (Esc)" onClick={focus.closeStage}>
+                <Minimize2 className="size-4" aria-hidden="true" />
+              </IconButton>
+            </div>
+          </header>
+
+          <div className="mx-auto flex w-full max-w-[1120px] flex-1 flex-col gap-8 px-5 pb-12 pt-2 sm:px-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] lg:items-start lg:gap-10">
+            <section className="flex flex-col items-center gap-6" aria-label="Timer">
+              <div className="relative flex aspect-square w-full max-w-[320px] items-center justify-center sm:max-w-[372px]">
+                <FocusDial progress={focus.progress} />
+                <div className="relative z-10 flex flex-col items-center gap-2">
+                  <span className="font-mono text-meta font-medium uppercase tracking-[0.18em] text-muted">
+                    {phaseLabel}
+                  </span>
+                  <Odometer value={focus.display} className="text-[56px] font-medium text-ink sm:text-[68px]" />
+                  <span className="max-w-[220px] truncate text-center text-ui text-muted">
+                    {attachment ? attachment.title : 'Free focus'}
+                  </span>
+                </div>
+              </div>
+
+              {isPomodoro ? (
+                <>
+                  <div
+                    className="flex items-center gap-1.5"
+                    role="img"
+                    aria-label={`Pomodoro cycle: ${state.cycleCount} of 4 complete`}
+                  >
+                    {[0, 1, 2, 3].map((index) => (
+                      <span
+                        key={index}
+                        aria-hidden="true"
+                        className={cn(
+                          'size-2.5 rounded-full border transition-colors duration-200',
+                          index < state.cycleCount ? 'border-accent bg-accent' : 'border-line-strong bg-transparent',
+                        )}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {FOCUS_PRESETS.map((preset) => (
+                      <PresetButton
+                        key={preset.id}
+                        active={state.presetId === preset.id}
+                        onClick={() => focus.selectPreset(preset.id)}
+                      >
+                        {preset.label}
+                      </PresetButton>
+                    ))}
+                    <PresetButton active={state.presetId === 'custom'} onClick={() => focus.selectPreset('custom')}>
+                      Custom
+                    </PresetButton>
+                  </div>
+
+                  {state.presetId === 'custom' ? (
+                    <div className="flex flex-wrap items-center justify-center gap-4 text-ui text-muted">
+                      <label className="flex items-center gap-2">
+                        Focus
+                        <input
+                          type="number"
+                          min={1}
+                          max={180}
+                          value={state.focusMinutes}
+                          aria-label="Custom focus minutes"
+                          onChange={(event) => {
+                            const next = Number(event.target.value)
+                            if (Number.isFinite(next) && next >= 1) focus.setCustomMinutes(next, state.breakMinutes)
+                          }}
+                          className="field h-8 w-[68px] px-2 font-mono text-meta tabular-nums"
+                        />
+                        min
+                      </label>
+                      <label className="flex items-center gap-2">
+                        Break
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          value={state.breakMinutes}
+                          aria-label="Custom break minutes"
+                          onChange={(event) => {
+                            const next = Number(event.target.value)
+                            if (Number.isFinite(next) && next >= 1) focus.setCustomMinutes(state.focusMinutes, next)
+                          }}
+                          className="field h-8 w-[68px] px-2 font-mono text-meta tabular-nums"
+                        />
+                        min
+                      </label>
+                    </div>
+                  ) : null}
+
+                  <label className="inline-flex cursor-pointer select-none items-center gap-2 text-ui text-muted">
+                    <input
+                      type="checkbox"
+                      checked={state.autoAdvance}
+                      onChange={(event) => focus.setAutoAdvance(event.target.checked)}
+                      className="size-3.5 accent-[var(--accent)]"
+                    />
+                    Auto-advance Focus & Break
+                  </label>
+                </>
+              ) : (
+                <p className="max-w-[320px] text-center text-ui text-muted">
+                  Counts up until you stop. Time is logged when you pause, skip, or complete the task.
+                </p>
+              )}
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={focus.toggle}
+                  aria-label={running ? 'Pause timer' : 'Start timer'}
+                  title={running ? 'Pause (Space)' : 'Play (Space)'}
+                  className="inline-flex size-14 items-center justify-center rounded-full bg-accent text-on-accent shadow-pop transition-transform duration-[120ms] active:scale-[0.97]"
+                >
+                  {running ? (
+                    <Pause className="size-5" fill="currentColor" aria-hidden="true" />
+                  ) : (
+                    <Play className="size-5" fill="currentColor" aria-hidden="true" />
+                  )}
+                </button>
+                <IconButton label="Reset timer (R)" onClick={focus.reset} className="size-10 rounded-full border border-line bg-surface hover:bg-raised">
+                  <RotateCcw className="size-4" aria-hidden="true" />
+                </IconButton>
+                <IconButton label="Skip interval" onClick={focus.skip} className="size-10 rounded-full border border-line bg-surface hover:bg-raised">
+                  <SkipForward className="size-4" aria-hidden="true" />
+                </IconButton>
+              </div>
+
+              <p className="hidden flex-wrap items-center justify-center gap-x-3 gap-y-1 font-mono text-meta text-muted sm:flex">
+                <span className="inline-flex items-center gap-1.5">
+                  <Kbd>Space</Kbd> play / pause
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Kbd>R</Kbd> reset
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Kbd>Esc</Kbd> collapse
+                </span>
+              </p>
+            </section>
+
+            <aside className="flex min-h-0 flex-col gap-4 lg:border-l lg:border-line lg:pl-8" aria-label="Focus side panel">
+              <div className="flex items-center justify-between gap-2">
+                <Segmented
+                  size="sm"
+                  ariaLabel="Focus side panel"
+                  value={panel}
+                  onChange={(next) => setPanel(next as 'tasks' | 'scratchpad')}
+                  options={[
+                    { value: 'tasks', label: 'Tasks' },
+                    { value: 'scratchpad', label: 'Scratchpad' },
+                  ]}
+                />
+                <span className="hidden items-center gap-1.5 font-mono text-meta text-muted sm:inline-flex">
+                  <Kbd>J</Kbd> switch
+                </span>
+              </div>
+
+              {panel === 'scratchpad' ? (
+                <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-dialog border border-line bg-surface p-4">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <h2 className="text-ui font-semibold text-ink">Parking lot</h2>
+                    <p className="text-meta text-muted">Raw lines stay on this device until you promote them.</p>
+                  </div>
+                  <Scratchpad onPromote={promoteScratchLine} canPromote={canPromote} />
+                </div>
+              ) : attachment ? (
+                <div className="flex min-h-0 flex-col gap-4 rounded-dialog border border-line bg-surface p-4">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <h2 className="min-w-0 text-balance text-title font-semibold leading-6 text-ink">
+                        {attachedTask?.title ?? attachment.title}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={focus.detachTask}
+                        className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-meta text-muted transition-colors hover:text-ink"
+                      >
+                        Detach
+                      </button>
+                    </div>
+                    <span className="inline-flex h-6 w-fit items-center gap-1.5 rounded-full border border-line bg-canvas px-2 text-meta text-muted">
+                      <span aria-hidden="true" className={cn('size-1.5 rounded-full', accentDotClass(attachment.accent))} />
+                      {attachment.boardTitle}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-meta font-medium text-muted">Description</span>
+                    {editable && attachedTask ? (
+                      editing ? (
+                        <button
+                          type="button"
+                          onClick={saveDescription}
+                          className="rounded-[6px] px-1.5 py-0.5 text-meta font-medium text-accent transition-colors hover:bg-accent-soft"
+                        >
+                          Done
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={startEditing}
+                          className="rounded-[6px] px-1.5 py-0.5 text-meta font-medium text-muted transition-colors hover:text-ink"
+                        >
+                          Edit
+                        </button>
+                      )
+                    ) : null}
+                  </div>
+
+                  {editing && attachedTask ? (
+                    <textarea
+                      value={draft}
+                      onChange={(event) => {
+                        setDraft(event.target.value)
+                        draftRef.current = event.target.value
+                      }}
+                      onBlur={saveDescription}
+                      rows={10}
+                      aria-label="Task description"
+                      placeholder="Add a description… Markdown is supported."
+                      className="field min-h-[220px] text-body leading-relaxed"
+                    />
+                  ) : (
+                    <div className="scroll-thin min-h-[140px] flex-1 overflow-y-auto rounded-card border border-line bg-canvas p-3">
+                      {attachedTask ? (
+                        description.trim() ? (
+                          <div className="md">
+                            <MarkdownContent
+                              onToggleChecklistItem={editable ? toggleDescriptionItem : undefined}
+                            >
+                              {description}
+                            </MarkdownContent>
+                          </div>
+                        ) : (
+                          <p className="text-ui text-muted">No description.</p>
+                        )
+                      ) : (
+                        <p className="text-ui text-muted">Task details aren’t loaded right now.</p>
+                      )}
+                    </div>
+                  )}
+
+                  <Button
+                    variant="primary"
+                    onClick={() => void focus.completeAttached()}
+                    disabled={!editable}
+                    className="w-full"
+                  >
+                    Complete & Log
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col gap-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h2 className="text-ui font-semibold text-ink">Attach a task</h2>
+                    <span className="font-mono text-meta tabular-nums text-muted">{attachable.length} open</span>
+                  </div>
+                  <div className="scroll-thin max-h-[52dvh] min-h-[160px] overflow-y-auto rounded-dialog border border-line bg-surface lg:max-h-[calc(100dvh-260px)]">
+                    {!today ? (
+                      <p className="p-4 text-ui text-muted">Loading tasks…</p>
+                    ) : attachable.length === 0 ? (
+                      <p className="p-4 text-ui text-muted">No open tasks across your boards.</p>
+                    ) : (
+                      <ul className="divide-y divide-line">
+                        {attachable.map((task) => (
+                          <li key={`${task.boardId}-${task.id}`} className="flex items-center gap-2.5 px-3 py-2.5">
+                            <span
+                              aria-hidden="true"
+                              className={cn('size-1.5 shrink-0 rounded-full', accentDotClass(task.boardAccent))}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-ui font-medium text-ink">{task.title}</p>
+                              <p className="truncate text-meta text-muted">
+                                {task.boardTitle}
+                                {task.dueDate ? ` · ${formatDueDate(task.dueDate).full}` : ''}
+                              </p>
+                            </div>
+                            {task.editable ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  focus.attachTask({
+                                    boardId: task.boardId,
+                                    taskId: task.id,
+                                    title: task.title,
+                                    boardTitle: task.boardTitle,
+                                    accent: task.boardAccent,
+                                    editable: true,
+                                  })
+                                }
+                                className="inline-flex h-7 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-meta font-medium text-ink transition-colors duration-[120ms] hover:border-line-strong hover:bg-raised"
+                              >
+                                Attach
+                              </button>
+                            ) : (
+                              <span
+                                className="inline-flex h-6 shrink-0 items-center rounded-full border border-line px-2 text-meta text-muted"
+                                title="Viewer access — attach is disabled"
+                              >
+                                Read-only
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+            </aside>
+          </div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  )
+}
