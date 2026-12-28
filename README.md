@@ -44,11 +44,17 @@ Both stored-file structs and every API payload are validated with Zod (`src/lib/
 
 ### Optimistic concurrency (sha protocol)
 
-* `GET /todo/api/boards/:id` returns `{ board, sha, access, sizeWarning }` and sets an `ETag`.
-  The `sha` is the GitHub blob sha of the file the client just loaded.
+* `GET /todo/api/boards/:id` returns `{ board, sha, access, sizeWarning }` and sets a user/access-scoped
+  `ETag` (`${sha}:${userId}:${access}`). The `sha` is the GitHub blob sha of the file the client
+  just loaded; write requests always send the raw `sha`, while conditional refreshes use the scoped
+  `ETag` so a `304` never leaks another user's or prior role's `access` value.
+* Signing out / expiring a session calls `resetRepository()` (`lib/workspace/repository-instance.ts`)
+  so cached per-board state and ETags are dropped across account switches in the same tab.
 * Every board mutation (`POST /api/boards/:id/mutations`, `PATCH /api/boards/:id`,
   `DELETE /api/boards/:id`) sends that exact `expectedSha`. The server forwards **that sha** to the
   GitHub Contents API; it never re-reads to discover a newer sha before writing.
+* Supported board mutations include columns, tasks, `logFocusSession`, `toggleTodayFocus`,
+  `scheduleTask`, and `clearSchedule` (all enforcing Editor/Owner RBAC; Viewers receive `403`).
 * A stale sha produces `409 Conflict` with `{ error, code: 'conflict', board, sha }` (latest state +
   new sha). The client reverts the optimistic change, adopts the returned board, and shows
   “Updated elsewhere—loaded latest board”.
@@ -143,22 +149,55 @@ while that temporary password is still active. Production never uses the local t
 
 `next.config.mjs` sets `basePath: '/todo'`, so pages are:
 
-* `/todo` — dashboard
+* `/todo` — boards dashboard (`BRD-01` serials, completion %, focus time)
+* `/todo/today` — Today Cockpit + Day Runway (`08:00–20:00`, drag/resize + unschedule)
 * `/todo/login`
-* `/todo/boards/:id`
+* `/todo/boards/:id` — Kanban & List views, Light Table tag spotlight, task drawer, live Markdown checklists
 * `/todo/admin/users`
 * `/todo/api/*` — route handlers
+
+Global overlays (persistent Focus Engine + Floating Dynamic Dock, Tunnel Vision + TE-SYNTH + Scratchpad,
+Rapid-Fire Triage Deck, Shutdown Ritual + thermal receipt, Split `Cmd+K` Command Lens, and Keycap Echo HUD)
+mount inside the authenticated client shell so active timers and audio survive route transitions, and are
+strictly suppressed on unauthenticated, `/login`, setup-required, and `mustChangePassword` states.
+Personal ephemeral preferences (Obsidian / Warm Paper / E-Ink Mono surface material, local 14-day Focus
+Rhythm rollup, unpromoted scratchpad lines, Tomorrow's Intent, Off-the-Clock state, active timer wall-clock
+recovery, and soundscape faders) stay in `localStorage` with zero extra GitHub API writes.
 
 All raw `fetch()` calls use the `/todo/api/...` prefix (`API_BASE_PATH` in
 `lib/workspace/api-repository.ts`), because `basePath` is not applied to raw fetch. A redirect sends
 `/` → `/todo` for standalone deployments.
 
-### Option A — this Vercel project owns `lab.runs-on.dev`
+### Option A — this Vercel project owns `lab.runs-on.dev` (via `runs-on.dev`)
 
-1. Add `lab.runs-on.dev` as a domain to the project.
-2. Set the environment variables above (Production + Preview as needed).
-3. Deploy. `/todo` serves the app; `/` redirects to `/todo`.
-4. `APP_ORIGIN=https://lab.runs-on.dev`.
+Per [runs-on.dev/docs/guides/vercel](https://runs-on.dev/docs/guides/vercel):
+
+1. Import `mohankumarpaluru/lab-todo` into Vercel (Next.js preset, default branch `main`, Root Directory `.`).
+2. Add the environment variables from Section 2 / `.env.example` (Production + Preview as needed).
+3. In Vercel → **Settings → Domains**, add `lab.runs-on.dev`. Copy the **exact** `CNAME` target Vercel
+   displays for this project (usually `<hash>.vercel-dns-017.com` — never guess it and omit any trailing dot).
+4. Update your `runs-on.dev` record (`domains/lab.json`) at `https://runs-on.dev/manage` (or via PR to the
+   registry, or via the `runs-on` MCP `update_records` tool once authenticated):
+   ```json
+   {
+     "records": { "CNAME": "<exact-target-from-vercel-domains-tab>" }
+   }
+   ```
+   If Vercel also requests a TXT verification challenge (`vc-domain-verify=...`), **do not** place it inside
+   `records` alongside `CNAME` (DNS forbids CNAME + TXT at the same label). Add it under `subdomains`:
+   ```json
+   {
+     "records": { "CNAME": "<exact-target-from-vercel-domains-tab>" },
+     "subdomains": {
+       "_vercel": {
+         "TXT": ["vc-domain-verify=lab.runs-on.dev,<PASTE-TOKEN>"]
+       }
+     }
+   }
+   ```
+   `runs-on.dev` automatically mirrors `subdomains._vercel.TXT` to `_vercel.runs-on.dev` on every DNS sync.
+5. Once Vercel's Domains tab reports **Valid Configuration**, `https://lab.runs-on.dev/` redirects to
+   `https://lab.runs-on.dev/todo`. Set `APP_ORIGIN=https://lab.runs-on.dev`.
 
 ### Option B — a host project owns `lab.runs-on.dev` and rewrites `/todo`
 
@@ -211,10 +250,15 @@ pnpm dev         # local preview at http://localhost:3000/todo
 |---|---|
 | `tests/auth.test.ts` | Bootstrap, forced password change, cookie attributes, generic 401 + timing, throttle, disable/reset/change revocation, sessionVersion, expired/tampered tokens, rolling cookie, logout. |
 | `tests/rbac.test.ts` | Admin / board owner / editor / viewer / unassigned / unauthenticated across board read, mutate, share, delete, export, admin endpoints; 403 returns zero board metadata. |
-| `tests/concurrency.test.ts` | Sha advance, exact client sha forwarded to GitHub, 409 without overwrite, read/write race, concurrent writes across boards, same-board race, transport sha enforcement, 800 KB warning, ETag 304. |
+| `tests/concurrency.test.ts` | Sha advance, exact client sha forwarded to GitHub, 409 without overwrite, read/write race, concurrent writes across boards, same-board race, transport sha enforcement, 800 KB warning, user/access-scoped ETag 304 isolation. |
 | `tests/optimistic.test.ts` | Optimistic rollback/adopt resolver, per-board client queue chaining shas, 409 adoption, network/401 errors. |
 | `tests/security.test.tsx` | Origin rejection, `no-store`, Zod 422/415, stored-file corruption, Markdown XSS sanitization, no secrets/hashes in responses, fail-closed production config. |
 | `tests/boards.test.ts` | `accent` persisted in `boards/index.json` + board file + create/update APIs, defaults, server-side export (Markdown/JSON + filename). |
+| `tests/checklist.test.ts` | Markdown checklist parsing, counting, and line-index toggling. |
+| `tests/schedule.test.ts` | `scheduleTask` & `clearSchedule` validation, RBAC (`401`/`403`), persistence, repeat no-ops, Today inclusion/removal. |
+| `tests/focus-today.test.ts` | `logFocusSession`, `toggleTodayFocus`, Today aggregation, quick-capture parsing. |
+| `tests/dev-login.test.ts` | Dev-only login hint gating (shown only in local mode while bootstrap password is active). |
+| `tests/ai-studio-helpers.test.ts` | Command lens parser, 14-day Focus Rhythm rollup, Kanban 2D nav, triage/snooze/scratchpad helpers, overlap lanes, tag tone hashing, `resetRepository()`. |
 
 ---
 
@@ -222,9 +266,10 @@ pnpm dev         # local preview at http://localhost:3000/todo
 
 `next.config.mjs` sends `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
 `Strict-Transport-Security`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` and a
-`Content-Security-Policy-Report-Only` starter policy on app routes, plus `Cache-Control: no-store`
-on the authenticated page routes. API handlers set `Cache-Control: no-store` on every response
-(including errors and 304s).
+`Content-Security-Policy-Report-Only` starter policy on app routes, plus explicit
+`Cache-Control: private, no-store, max-age=0` on `/`, `/today`, `/login`, `/boards/:path*`, and
+`/admin/:path*`. API handlers set `Cache-Control: no-store` on every response (including errors and
+304s).
 
 ## 6. Known limitations
 
