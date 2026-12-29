@@ -178,6 +178,8 @@ export interface WorkspaceContextValue {
   requestQuickAdd: (columnId?: string) => void
   captureOpen: boolean
   setCaptureOpen: (open: boolean) => void
+  capturePrefill: string
+  setCapturePrefill: (text: string) => void
 
   cursorTaskId: string | null
   setCursorTaskId: (taskId: string | null) => void
@@ -271,6 +273,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [cursorTaskId, setCursorTaskId] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState<{ tick: number; columnId: string | null }>({ tick: 0, columnId: null })
   const [captureOpen, setCaptureOpen] = useState(false)
+  const [capturePrefill, setCapturePrefill] = useState('')
   const [toasts, setToasts] = useState<Toast[]>([])
   const [undoBar, setUndoBar] = useState<UndoBar | null>(null)
   const [triageOpen, setTriageOpen] = useState(false)
@@ -503,6 +506,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setTriageOpen(false)
     setShutdownOpen(false)
     setCaptureOpen(false)
+    setCapturePrefill('')
     setActiveTicket(null)
     setKeycapEcho(null)
     setOffClock(false)
@@ -825,6 +829,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Helpers read refs; only run on auth/path transitions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, pathname, session, status])
+
+  // Android PWA shortcuts (`?capture=1`) and Web Share Target (`shareTitle`, `shareText`, `shareUrl`).
+  // Clears params immediately via replaceState and strictly ignores when user has no editable board (Viewers).
+  useEffect(() => {
+    if (!ready || !session || session.mustChangePassword || !today) return
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const captureFlag = params.get('capture')
+    const shareTitle = params.get('shareTitle')?.trim() ?? ''
+    const shareText = params.get('shareText')?.trim() ?? ''
+    const shareUrl = params.get('shareUrl')?.trim() ?? ''
+    if (!captureFlag && !shareTitle && !shareText && !shareUrl) return
+
+    for (const key of ['capture', 'shareTitle', 'shareText', 'shareUrl']) params.delete(key)
+    const nextSearch = params.toString()
+    const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+    window.history.replaceState(null, '', cleaned)
+
+    const shouldOpen = captureFlag === '1' || Boolean(shareTitle || shareText || shareUrl)
+    if (!shouldOpen) return
+
+    const hasEditable = today.boards.some((item) => item.editable)
+    if (!hasEditable) return
+
+    const parts: string[] = []
+    if (shareTitle) parts.push(shareTitle)
+    if (shareText && shareText !== shareTitle) parts.push(shareText)
+    if (shareUrl && !parts.some((part) => part.includes(shareUrl))) parts.push(shareUrl)
+    setCapturePrefill(parts.join(' ').slice(0, 240))
+    setCaptureOpen(true)
+  }, [ready, session, today, pathname])
 
   // ------------------------------------------------------- freshness on refocus
 
@@ -1575,6 +1610,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     requestQuickAdd,
     captureOpen,
     setCaptureOpen,
+    capturePrefill,
+    setCapturePrefill,
     cursorTaskId,
     setCursorTaskId,
     createTask,

@@ -42,6 +42,30 @@ export function currentSurface(): SurfaceMaterial {
   return 'obsidian'
 }
 
+const THEME_COLOR: Record<SurfaceMaterial, string> = {
+  obsidian: '#0B0B0A',
+  paper: '#F5F4EE',
+  eink: '#F8F8F8',
+}
+
+function syncThemeColorMeta(mode: SurfaceMaterial) {
+  if (typeof document === 'undefined') return
+  const color = THEME_COLOR[mode]
+  const metas = document.querySelectorAll('meta[name="theme-color"]')
+  if (metas.length > 0) {
+    metas[0].removeAttribute('media')
+    metas[0].setAttribute('content', color)
+    for (let i = 1; i < metas.length; i += 1) {
+      metas[i].parentNode?.removeChild(metas[i])
+    }
+  } else {
+    const meta = document.createElement('meta')
+    meta.setAttribute('name', 'theme-color')
+    meta.setAttribute('content', color)
+    document.head.appendChild(meta)
+  }
+}
+
 function applySurfaceClasses(mode: SurfaceMaterial) {
   const root = document.documentElement
   const themeAttr = mode === 'obsidian' ? 'dark' : mode === 'eink' ? 'eink' : 'light'
@@ -49,6 +73,7 @@ function applySurfaceClasses(mode: SurfaceMaterial) {
   root.classList.toggle('dark', mode === 'obsidian')
   root.classList.toggle('eink', mode === 'eink')
   root.classList.toggle('light', mode !== 'obsidian')
+  syncThemeColorMeta(mode)
   try {
     window.localStorage.setItem(STORAGE_KEY, mode)
     window.localStorage.setItem(LEGACY_STORAGE_KEY, mode === 'obsidian' ? 'dark' : 'light')
@@ -112,11 +137,15 @@ export function ThemeToggle({ className }: { className?: string; compact?: boole
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    setMode(currentSurface())
+    const initial = currentSurface()
+    setMode(initial)
+    syncThemeColorMeta(initial)
     setHydrated(true)
     const onChange = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail
-      setMode(isSurface(detail) ? detail : currentSurface())
+      const next = isSurface(detail) ? detail : currentSurface()
+      setMode(next)
+      syncThemeColorMeta(next)
     }
     window.addEventListener(CHANGE_EVENT, onChange)
     return () => window.removeEventListener(CHANGE_EVENT, onChange)

@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
+    id: '/todo',
     name: 'lab / todo',
     short_name: 'lab/todo',
     description: 'A private daily task, Kanban, and focus workspace.',
@@ -30,5 +31,37 @@ export default function manifest(): MetadataRoute.Manifest {
         purpose: 'maskable',
       },
     ],
-  }
+    shortcuts: [
+      {
+        name: 'Today',
+        short_name: 'Today',
+        description: 'Open your daily cockpit and Day Runway.',
+        url: '/todo/today',
+        icons: [{ src: '/todo/icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Quick Capture',
+        short_name: 'Capture',
+        description: 'Capture a task into any editable board.',
+        url: '/todo/today?capture=1',
+        icons: [{ src: '/todo/icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Boards',
+        short_name: 'Boards',
+        description: 'Open your boards dashboard.',
+        url: '/todo',
+        icons: [{ src: '/todo/icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+    ],
+    share_target: {
+      action: '/todo/today',
+      method: 'GET',
+      params: {
+        title: 'shareTitle',
+        text: 'shareText',
+        url: 'shareUrl',
+      },
+    },
+  } as MetadataRoute.Manifest
 }

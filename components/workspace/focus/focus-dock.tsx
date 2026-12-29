@@ -163,6 +163,8 @@ export function FocusDock({ accent }: FocusDockProps) {
     openShutdown,
     captureOpen,
     setCaptureOpen,
+    capturePrefill,
+    setCapturePrefill,
     rhythmHistory,
     activeTicket,
     dismissTicket,
@@ -219,7 +221,7 @@ export function FocusDock({ accent }: FocusDockProps) {
 
   return (
     <>
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[72] flex flex-col items-center gap-2 px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[72] flex flex-col items-center gap-2 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
         {/* Thermal Session Ticket receipt toast above the dock */}
         <AnimatePresence initial={false}>
           {activeTicket ? (
@@ -452,7 +454,11 @@ export function FocusDock({ accent }: FocusDockProps) {
       {hasEditableBoard ? (
         <QuickCaptureDialog
           open={captureOpen}
-          onClose={() => setCaptureOpen(false)}
+          initialText={capturePrefill}
+          onClose={() => {
+            setCaptureOpen(false)
+            setCapturePrefill('')
+          }}
           defaultBoardId={route.name === 'board' ? route.boardId : null}
         />
       ) : null}
