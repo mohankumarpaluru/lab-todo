@@ -522,10 +522,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return false
   }
 
-  function reportError(error: unknown, fallback: string): boolean {
+  function reportError(error: unknown, fallback: string, onRetry?: () => void): boolean {
     if (maybeHandleAuthError(error)) return true
     const message = error instanceof WorkspaceError ? error.message : fallback
-    pushToast({ message, tone: 'danger', duration: 4200 })
+    const retryable = error instanceof WorkspaceError && error.status === 0 && Boolean(onRetry)
+    pushToast({
+      message,
+      tone: 'danger',
+      duration: retryable ? 8000 : 4200,
+      ...(retryable ? { actionLabel: 'Retry', onAction: onRetry } : null),
+    })
     return false
   }
 
@@ -558,7 +564,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       setBoardsState(await getRepository().listBoards())
     } catch (error) {
-      maybeHandleAuthError(error)
+      if (maybeHandleAuthError(error)) return
+      if (error instanceof WorkspaceError && error.status === 0) return
     }
   }
 
@@ -582,7 +589,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       todayRef.current = payload
       setToday(payload)
     } catch (error) {
-      maybeHandleAuthError(error)
+      if (maybeHandleAuthError(error)) return
+      if (error instanceof WorkspaceError && error.status === 0) return
     } finally {
       setTodayLoading(false)
     }
@@ -602,7 +610,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (next === current) return
       applyBoardResult(next, seq)
     } catch (error) {
-      maybeHandleAuthError(error)
+      if (maybeHandleAuthError(error)) return
+      if (error instanceof WorkspaceError && error.status === 0) return
     }
   }
 
@@ -822,7 +831,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready || !session || session.mustChangePassword || route.name === 'login') return
     let last = 0
-    const onVisible = () => {
+    let debounceTimer: number | null = null
+    const runRefresh = () => {
       if (document.visibilityState !== 'visible') return
       const now = Date.now()
       if (now - last < 1500) return
@@ -832,11 +842,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       else if (routeRef.current.name === 'dashboard') void refreshBoards()
       void refreshToday()
     }
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('focus', onVisible)
+    const scheduleRefresh = () => {
+      if (document.visibilityState !== 'visible') {
+        if (debounceTimer !== null) {
+          window.clearTimeout(debounceTimer)
+          debounceTimer = null
+        }
+        return
+      }
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer)
+      // Wait 400ms after wake/alt-tab so Zscaler proxy socket resets settle cleanly.
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null
+        runRefresh()
+      }, 400)
+    }
+    document.addEventListener('visibilitychange', scheduleRefresh)
+    window.addEventListener('focus', scheduleRefresh)
     return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('focus', onVisible)
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer)
+      document.removeEventListener('visibilitychange', scheduleRefresh)
+      window.removeEventListener('focus', scheduleRefresh)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, session, route.name, refreshing])
@@ -1082,12 +1108,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // --------------------------------------------------------------------- tasks
 
-  function handleBoardMutationFailure(error: unknown, boardId: string, seq: number, fallbackMessage: string): void {
+  function handleBoardMutationFailure(
+    error: unknown,
+    boardId: string,
+    seq: number,
+    fallbackMessage: string,
+    onRetry?: () => void,
+  ): void {
     if (maybeHandleAuthError(error)) return
 
     const conflict = error instanceof WorkspaceConflictError
     if (conflict) pushToast({ message: CONFLICT_TOAST, tone: 'danger', duration: 4400 })
-    else reportError(error, fallbackMessage)
+    else reportError(error, fallbackMessage, onRetry)
 
     const resolution = resolveOptimisticFailure({
       boardId,
@@ -1133,7 +1165,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (seq >= 0) applyBoardResult(result, seq)
       return true
     } catch (error) {
-      handleBoardMutationFailure(error, boardId, seq, fallbackMessage)
+      handleBoardMutationFailure(error, boardId, seq, fallbackMessage, () => {
+        void runBoardMutation(boardId, mutate, call, fallbackMessage)
+      })
       return false
     }
   }
@@ -1147,7 +1181,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       refreshTodayInBackground()
       return result.task
     } catch (error) {
-      handleBoardMutationFailure(error, input.boardId, seq, 'That task could not be created.')
+      handleBoardMutationFailure(error, input.boardId, seq, 'That task could not be created.', () => {
+        void createTask(input)
+      })
       return null
     }
   }

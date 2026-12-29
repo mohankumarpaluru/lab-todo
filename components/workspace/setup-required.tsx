@@ -19,8 +19,8 @@ export function SetupRequired({ status }: { status: WorkspaceStatus }) {
           <BrandWordmark size="lg" />
           <h1 className="mt-5 text-title font-semibold text-ink text-balance">Workspace setup required</h1>
           <p className="mt-1.5 text-ui leading-relaxed text-muted text-pretty">
-            This deployment is not connected to its private GitHub data repository yet. Add these environment
-            variables in the Vercel project, then redeploy:
+            This deployment is not connected to its storage backend yet (Cloudflare R2 or a private GitHub data
+            repository). Add these environment variables in the Vercel project, then redeploy:
           </p>
           <ul className="mt-4 flex flex-col gap-1 rounded-card border border-line bg-raised px-3 py-2.5 font-mono text-meta text-ink">
             {missing.map((name) => (
@@ -28,8 +28,8 @@ export function SetupRequired({ status }: { status: WorkspaceStatus }) {
             ))}
           </ul>
           <p className="mt-4 text-meta leading-relaxed text-muted">
-            The README in the repository describes creating the private data repository, generating a fine-grained
-            GitHub token limited to it, and generating SESSION_SECRET.
+            The README in the repository describes creating the Cloudflare R2 bucket (recommended) or private GitHub
+            data repository, generating scoped credentials, and setting SESSION_SECRET.
           </p>
         </div>
       </div>

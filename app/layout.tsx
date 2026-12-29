@@ -24,6 +24,7 @@ export const metadata: Metadata = {
   title: { default: 'lab / todo', template: '%s · lab / todo' },
   description: 'A private daily task, Kanban, and focus workspace.',
   applicationName: 'lab / todo',
+  manifest: '/todo/manifest.webmanifest',
   robots: { index: false, follow: false },
   icons: {
     icon: [
@@ -31,7 +32,7 @@ export const metadata: Metadata = {
       { url: '/todo/icon-dark-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: dark)' },
       { url: '/todo/icon-light-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: light)' },
     ],
-    apple: [{ url: '/todo/apple-icon.png', sizes: '180x180', type: 'image/png' }],
+    apple: [{ url: '/todo/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 }
 

@@ -37,6 +37,154 @@ interface RequestOptions {
 export interface ApiRepositoryOptions {
   baseUrl?: string
   fetchImpl?: typeof fetch
+  timeoutMs?: number
+  getRetryDelaysMs?: number[]
+  reconcileDelayMs?: number
+  random?: () => number
+  isOnline?: () => boolean
+}
+
+const DEFAULT_TIMEOUT_MS = 12_000
+const DEFAULT_GET_RETRY_DELAYS_MS = [350, 1000]
+const DEFAULT_RECONCILE_DELAY_MS = 400
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504])
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, idx) => sameValue(item, b[idx]))
+  }
+  return false
+}
+
+/**
+ * Verifies whether a dropped board mutation actually landed server-side.
+ * Always requires `latestSha !== previousSha` so an unchanged file can never
+ * produce a false positive match.
+ */
+export function didMutationLand(input: {
+  previousBoard: BoardWithTasks | undefined
+  previousSha: string | undefined
+  latestBoard: BoardWithTasks
+  latestSha: string
+  op?: Record<string, unknown>
+  patchBody?: Record<string, unknown>
+}): { landed: boolean; task?: Task } {
+  const { previousBoard, previousSha, latestBoard, latestSha, op, patchBody } = input
+  if (!previousSha || !latestSha || latestSha === previousSha) return { landed: false }
+
+  if (patchBody) {
+    if (typeof patchBody.title === 'string' && latestBoard.title !== patchBody.title) return { landed: false }
+    if (typeof patchBody.accent === 'string' && latestBoard.accent !== patchBody.accent) return { landed: false }
+    if (Array.isArray(patchBody.shares)) {
+      const target = JSON.stringify(patchBody.shares)
+      const actual = JSON.stringify(latestBoard.shares.map((s) => ({ userId: s.userId, role: s.role })))
+      if (target !== actual) return { landed: false }
+    }
+    return { landed: true }
+  }
+
+  if (!op || !previousBoard) return { landed: false }
+  const type = op.type
+
+  if (type === 'task.create') {
+    const prevIds = new Set(previousBoard.tasks.map((t) => t.id))
+    const match = latestBoard.tasks.find(
+      (t) => !prevIds.has(t.id) && t.title === op.title && t.columnId === op.columnId,
+    )
+    return match ? { landed: true, task: match } : { landed: false }
+  }
+
+  if (type === 'task.delete') {
+    const existed = previousBoard.tasks.some((t) => t.id === op.taskId)
+    const gone = !latestBoard.tasks.some((t) => t.id === op.taskId)
+    return { landed: existed && gone }
+  }
+
+  if (type === 'task.update') {
+    const task = latestBoard.tasks.find((t) => t.id === op.taskId)
+    const patch = (op.patch ?? {}) as Record<string, unknown>
+    if (!task) return { landed: false }
+    for (const [key, value] of Object.entries(patch)) {
+      if (!sameValue((task as unknown as Record<string, unknown>)[key], value)) return { landed: false }
+    }
+    return { landed: true, task }
+  }
+
+  if (type === 'task.move') {
+    const task = latestBoard.tasks.find((t) => t.id === op.taskId)
+    if (!task || task.columnId !== op.columnId) return { landed: false }
+    const colTasks = latestBoard.tasks.filter((t) => t.columnId === op.columnId)
+    const expectedIdx = Math.max(0, Math.min(Number(op.index ?? 0), colTasks.length - 1))
+    return { landed: colTasks[expectedIdx]?.id === op.taskId, task }
+  }
+
+  if (type === 'task.setCompleted') {
+    const task = latestBoard.tasks.find((t) => t.id === op.taskId)
+    return task && task.completed === op.completed ? { landed: true, task } : { landed: false }
+  }
+
+  if (type === 'toggleTodayFocus') {
+    const task = latestBoard.tasks.find((t) => t.id === op.taskId)
+    return task && task.isTodayFocus === op.isTodayFocus ? { landed: true, task } : { landed: false }
+  }
+
+  if (type === 'scheduleTask') {
+    const task = latestBoard.tasks.find((t) => t.id === op.taskId)
+    if (!task) return { landed: false }
+    const match =
+      task.scheduledDate === op.scheduledDate &&
+      task.scheduledStartMinute === op.scheduledStartMinute &&
+      task.scheduledDurationMinutes === op.scheduledDurationMinutes
+    return match ? { landed: true, task } : { landed: false }
+  }
+
+  if (type === 'clearSchedule') {
+    const task = latestBoard.tasks.find((t) => t.id === op.taskId)
+    if (!task) return { landed: false }
+    const cleared = !task.scheduledDate && task.scheduledStartMinute == null && task.scheduledDurationMinutes == null
+    return cleared ? { landed: true, task } : { landed: false }
+  }
+
+  if (type === 'logFocusSession') {
+    const prevTask = previousBoard.tasks.find((t) => t.id === op.taskId)
+    const nextTask = latestBoard.tasks.find((t) => t.id === op.taskId)
+    if (!prevTask || !nextTask) return { landed: false }
+    const secOk = (nextTask.timeSpentSeconds ?? 0) >= (prevTask.timeSpentSeconds ?? 0) + Number(op.addedSeconds ?? 0)
+    const pomoOk =
+      (nextTask.pomodoroCount ?? 0) >= (prevTask.pomodoroCount ?? 0) + Number(op.completedPomodoros ?? 0)
+    return secOk && pomoOk ? { landed: true, task: nextTask } : { landed: false }
+  }
+
+  if (type === 'column.add') {
+    const prevIds = new Set(previousBoard.columns.map((c) => c.id))
+    return { landed: latestBoard.columns.some((c) => !prevIds.has(c.id) && c.title === op.title) }
+  }
+
+  if (type === 'column.rename') {
+    return { landed: latestBoard.columns.some((c) => c.id === op.columnId && c.title === op.title) }
+  }
+
+  if (type === 'column.delete') {
+    return {
+      landed:
+        previousBoard.columns.some((c) => c.id === op.columnId) &&
+        !latestBoard.columns.some((c) => c.id === op.columnId),
+    }
+  }
+
+  if (type === 'column.move') {
+    const prevIdx = previousBoard.columns.findIndex((c) => c.id === op.columnId)
+    const nextIdx = latestBoard.columns.findIndex((c) => c.id === op.columnId)
+    return { landed: prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx }
+  }
+
+  return { landed: false }
 }
 
 function prettyError(data: Record<string, unknown> | null, status: number): string {
@@ -65,6 +213,11 @@ function readDevLogin(value: unknown): WorkspaceStatus['devLogin'] {
 export class ApiWorkspaceRepository implements WorkspaceRepository {
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
+  private readonly timeoutMs: number
+  private readonly getRetryDelaysMs: number[]
+  private readonly reconcileDelayMs: number
+  private readonly random: () => number
+  private readonly isOnline: () => boolean
   private readonly shas = new Map<string, string>()
   private readonly etags = new Map<string, string>()
   private readonly boards = new Map<string, BoardWithTasks>()
@@ -73,17 +226,52 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
   constructor(options: ApiRepositoryOptions = {}) {
     this.baseUrl = (options.baseUrl ?? API_BASE_PATH).replace(/\/+$/, '')
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.getRetryDelaysMs = options.getRetryDelaysMs ?? DEFAULT_GET_RETRY_DELAYS_MS
+    this.reconcileDelayMs = options.reconcileDelayMs ?? DEFAULT_RECONCILE_DELAY_MS
+    this.random = options.random ?? Math.random
+    this.isOnline = options.isOnline ?? (() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
   }
 
   // ----------------------------------------------------------------- transport
 
-  private async send(path: string, options: RequestOptions = {}): Promise<Response> {
+  private networkError(isTimeout: boolean): WorkspaceError {
+    if (!this.isOnline()) {
+      return new WorkspaceError('You appear to be offline. Check your connection and try again.', {
+        status: 0,
+        code: 'network',
+      })
+    }
+    if (isTimeout) {
+      return new WorkspaceError('Connection timed out — check your proxy or try again.', {
+        status: 0,
+        code: 'network',
+      })
+    }
+    return new WorkspaceError('Connection interrupted (proxy or timeout) — please retry.', {
+      status: 0,
+      code: 'network',
+    })
+  }
+
+  private async sendOnce(path: string, options: RequestOptions = {}): Promise<Response> {
     const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) }
     let body: string | undefined
     if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json'
       body = JSON.stringify(options.body)
     }
+
+    const controller = new AbortController()
+    let timedOut = false
+    const timer =
+      this.timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true
+            controller.abort()
+          }, this.timeoutMs)
+        : null
+
     try {
       return await this.fetchImpl(`${this.baseUrl}${path}`, {
         method: options.method ?? 'GET',
@@ -91,13 +279,37 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
         body,
         credentials: 'same-origin',
         cache: 'no-store',
+        signal: controller.signal,
       })
-    } catch {
-      throw new WorkspaceError('You appear to be offline. Check your connection and try again.', {
-        status: 0,
-        code: 'network',
-      })
+    } catch (error) {
+      const aborted = timedOut || (error instanceof Error && error.name === 'AbortError')
+      throw this.networkError(aborted)
+    } finally {
+      if (timer !== null) clearTimeout(timer)
     }
+  }
+
+  private async send(path: string, options: RequestOptions = {}): Promise<Response> {
+    const method = options.method ?? 'GET'
+    if (method !== 'GET') return this.sendOnce(path, options)
+
+    const delays = this.getRetryDelaysMs
+    let lastError: unknown = null
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const res = await this.sendOnce(path, options)
+        if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt === delays.length) {
+          return res
+        }
+      } catch (error) {
+        lastError = error
+        if (attempt === delays.length) throw error
+      }
+      const base = delays[attempt]
+      const jittered = Math.round(base * (0.75 + this.random() * 0.5))
+      await sleep(jittered)
+    }
+    throw lastError instanceof WorkspaceError ? lastError : this.networkError(false)
   }
 
   private static async readBody(res: Response): Promise<Record<string, unknown> | null> {
@@ -166,9 +378,13 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
   async getStatus(): Promise<WorkspaceStatus> {
     const res = await this.send('/status')
     const data = await this.handle(res)
-    const storage = data?.storage === 'github' || data?.storage === 'local' ? data.storage : 'unconfigured'
+    const storage =
+      data?.storage === 'r2' || data?.storage === 'github' || data?.storage === 'local' ? data.storage : 'unconfigured'
+    const backend =
+      data?.backend === 'r2' || data?.backend === 'github' || data?.backend === 'local' ? data.backend : storage
     return {
       storage,
+      backend,
       configured: Boolean(data?.configured),
       missing: Array.isArray(data?.missing)
         ? (data.missing as unknown[]).filter((value): value is string => typeof value === 'string')
@@ -319,14 +535,48 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     path: string,
     method: 'PATCH' | 'POST' | 'DELETE',
     build: (expectedSha: string) => { body?: unknown; headers?: Record<string, string> },
+    reconcile?: { op?: Record<string, unknown>; patchBody?: Record<string, unknown> },
   ): Promise<{ data: Record<string, unknown>; board: BoardWithTasks }> {
     return this.enqueue(boardId, async () => {
       const expectedSha = await this.ensureSha(boardId)
+      const previousBoard = this.boards.get(boardId)
       const built = build(expectedSha)
-      const res = await this.send(path, { method, body: built.body, headers: built.headers })
-      const data = (await this.handle(res)) ?? {}
-      const board = this.acceptBoardResponse(data)
-      return { data, board }
+      try {
+        const res = await this.send(path, { method, body: built.body, headers: built.headers })
+        const data = (await this.handle(res)) ?? {}
+        const board = this.acceptBoardResponse(data)
+        return { data, board }
+      } catch (error) {
+        // On a dropped write, never blind-retry. Wait briefly and re-fetch latest board
+        // state once to see if the write landed (requiring sha to have advanced).
+        if (error instanceof WorkspaceError && error.status === 0 && reconcile && (method === 'POST' || method === 'PATCH')) {
+          await sleep(this.reconcileDelayMs)
+          try {
+            const verifyRes = await this.sendOnce(`/boards/${encodeURIComponent(boardId)}`)
+            const verifyData = await this.handle(verifyRes)
+            if (verifyData && verifyData.board && typeof verifyData.sha === 'string') {
+              const latestBoard = this.acceptBoard(verifyData as unknown as BoardPayload, verifyRes.headers.get('etag'))
+              const check = didMutationLand({
+                previousBoard,
+                previousSha: expectedSha,
+                latestBoard,
+                latestSha: verifyData.sha,
+                op: reconcile.op,
+                patchBody: reconcile.patchBody,
+              })
+              if (check.landed) {
+                return {
+                  data: { ...verifyData, ...(check.task ? { task: check.task } : null) },
+                  board: latestBoard,
+                }
+              }
+            }
+          } catch {
+            // Reconciliation read failed too; surface the original network error below.
+          }
+        }
+        throw error
+      }
     })
   }
 
@@ -338,23 +588,27 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
   }
 
   async renameBoard(boardId: string, title: string, accent?: BoardAccent): Promise<Board> {
+    const patchBody = { title, ...(accent !== undefined ? { accent } : null) }
     const { board } = await this.sendBoardRequest(
       boardId,
       `/boards/${encodeURIComponent(boardId)}`,
       'PATCH',
       (expectedSha) => ({
-        body: { expectedSha, title, ...(accent !== undefined ? { accent } : null) },
+        body: { expectedSha, ...patchBody },
       }),
+      { patchBody },
     )
     return board
   }
 
   async setBoardShares(boardId: string, shares: BoardShare[]): Promise<Board> {
+    const patchBody = { shares }
     const { board } = await this.sendBoardRequest(
       boardId,
       `/boards/${encodeURIComponent(boardId)}`,
       'PATCH',
       (expectedSha) => ({ body: { expectedSha, shares } }),
+      { patchBody },
     )
     return board
   }
@@ -381,6 +635,7 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
       `/boards/${encodeURIComponent(boardId)}/mutations`,
       'POST',
       (expectedSha) => ({ body: { expectedSha, op } }),
+      { op },
     )
   }
 

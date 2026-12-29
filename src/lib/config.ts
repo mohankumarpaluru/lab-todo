@@ -9,9 +9,16 @@ const DEV_APP_ORIGIN = 'http://localhost:3000'
 const DEV_USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,23}$/
 const DEV_PASSWORD_MIN = 10
 
-export type StorageMode = 'github' | 'local' | 'unconfigured'
+export type StorageMode = 'r2' | 'github' | 'local' | 'unconfigured'
 
 export type StorageConfig =
+  | {
+      mode: 'r2'
+      accountId: string
+      accessKeyId: string
+      secretAccessKey: string
+      bucket: string
+    }
   | { mode: 'github'; owner: string; repo: string; token: string; branch?: string }
   | { mode: 'local'; root: string }
 
@@ -94,16 +101,67 @@ export function describeConfig(): ConfigDescription {
   const production = isProduction()
   const missing: string[] = []
 
+  const backendRaw = env('STORAGE_BACKEND')?.toLowerCase()
+  const r2AccountId = env('R2_ACCOUNT_ID')
+  const r2AccessKeyId = env('R2_ACCESS_KEY_ID')
+  const r2SecretAccessKey = env('R2_SECRET_ACCESS_KEY')
+  const r2Bucket = env('R2_BUCKET')
+  const hasAllR2 = Boolean(r2AccountId && r2AccessKeyId && r2SecretAccessKey && r2Bucket)
+
   const token = env('GITHUB_PAT')
   const owner = env('GITHUB_OWNER')
   const repo = env('GITHUB_DATA_REPO')
+  const hasAllGithub = Boolean(token && owner && repo)
 
   let storage: StorageConfig | null = null
-  if (token && owner && repo) {
-    storage = { mode: 'github', owner, repo, token, branch: env('GITHUB_BRANCH') }
+  if (backendRaw === 'r2') {
+    if (hasAllR2) {
+      storage = {
+        mode: 'r2',
+        accountId: r2AccountId!,
+        accessKeyId: r2AccessKeyId!,
+        secretAccessKey: r2SecretAccessKey!,
+        bucket: r2Bucket!,
+      }
+    } else {
+      if (!r2AccountId) missing.push('R2_ACCOUNT_ID')
+      if (!r2AccessKeyId) missing.push('R2_ACCESS_KEY_ID')
+      if (!r2SecretAccessKey) missing.push('R2_SECRET_ACCESS_KEY')
+      if (!r2Bucket) missing.push('R2_BUCKET')
+    }
+  } else if (backendRaw === 'github') {
+    if (hasAllGithub) {
+      storage = { mode: 'github', owner: owner!, repo: repo!, token: token!, branch: env('GITHUB_BRANCH') }
+    } else {
+      if (!token) missing.push('GITHUB_PAT')
+      if (!owner) missing.push('GITHUB_OWNER')
+      if (!repo) missing.push('GITHUB_DATA_REPO')
+    }
+  } else if (backendRaw === 'local') {
+    if (!production) {
+      storage = { mode: 'local', root: env('TODO_LOCAL_DATA_DIR') ?? path.join(process.cwd(), '.data', 'store') }
+    } else {
+      missing.push('STORAGE_BACKEND')
+    }
+  } else if (backendRaw !== undefined) {
+    missing.push('STORAGE_BACKEND')
+  } else if (hasAllR2) {
+    storage = {
+      mode: 'r2',
+      accountId: r2AccountId!,
+      accessKeyId: r2AccessKeyId!,
+      secretAccessKey: r2SecretAccessKey!,
+      bucket: r2Bucket!,
+    }
+  } else if (hasAllGithub) {
+    storage = { mode: 'github', owner: owner!, repo: repo!, token: token!, branch: env('GITHUB_BRANCH') }
   } else if (!production) {
     storage = { mode: 'local', root: env('TODO_LOCAL_DATA_DIR') ?? path.join(process.cwd(), '.data', 'store') }
   } else {
+    if (!r2AccountId) missing.push('R2_ACCOUNT_ID')
+    if (!r2AccessKeyId) missing.push('R2_ACCESS_KEY_ID')
+    if (!r2SecretAccessKey) missing.push('R2_SECRET_ACCESS_KEY')
+    if (!r2Bucket) missing.push('R2_BUCKET')
     if (!token) missing.push('GITHUB_PAT')
     if (!owner) missing.push('GITHUB_OWNER')
     if (!repo) missing.push('GITHUB_DATA_REPO')

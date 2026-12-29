@@ -12,6 +12,7 @@ export async function GET() {
     if (!described.configured) {
       return jsonResponse({
         storage: described.storage,
+        backend: described.storage,
         configured: false,
         missing: described.missing,
         devLogin: null,
@@ -32,6 +33,7 @@ export async function GET() {
 
     return jsonResponse({
       storage: described.storage,
+      backend: described.storage,
       configured: true,
       missing: [],
       devLogin,

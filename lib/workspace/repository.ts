@@ -20,10 +20,11 @@ export interface BoardExportPayload {
   format: 'json' | 'markdown'
 }
 
-export type StorageMode = 'github' | 'local' | 'unconfigured'
+export type StorageMode = 'r2' | 'github' | 'local' | 'unconfigured'
 
 export interface WorkspaceStatus {
   storage: StorageMode
+  backend?: StorageMode
   configured: boolean
   missing: string[]
   devLogin: { username: string; password: string } | null

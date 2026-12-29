@@ -1,11 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bell,
   ChevronsUpDown,
   Columns3,
+  Download,
   Keyboard,
   KeyRound,
   LayoutGrid,
@@ -13,6 +14,7 @@ import {
   LogOut,
   RefreshCw,
   Search,
+  Share,
   Users,
 } from 'lucide-react'
 import { accentDotClass, resolveAccent } from '@/lib/workspace/accents'
@@ -24,8 +26,10 @@ import { BrandWordmark } from './brand-mark'
 import { ThemeToggle } from './theme-toggle'
 import { IconButton } from './ui/button'
 import { Initials, Kbd } from './ui/bits'
+import { Dialog } from './ui/dialog'
 import { Menu } from './ui/floating'
 import { Segmented } from './ui/segmented'
+import { usePwaInstall } from './use-pwa-install'
 import { useWorkspace } from './workspace-provider'
 
 export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
@@ -46,10 +50,10 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
     setKeycapHudEnabled,
   } = useWorkspace()
   const focus = useFocus()
+  const pwa = usePwaInstall()
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const [iosInstallOpen, setIosInstallOpen] = useState(false)
   const [modifier, setModifier] = useState('⌘')
-  const [milestoneKey, setMilestoneKey] = useState(0)
-  const prevDoneRef = useRef<{ boardId: string; percent: number } | null>(null)
 
   useEffect(() => {
     const platform = typeof navigator !== 'undefined' ? `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}` : ''
@@ -62,21 +66,6 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const activeBoardTitle = board?.title ?? activeBoardSummary?.title ?? 'Board'
   const activeAccent = resolveAccent(board?.id === activeBoardId ? board?.accent : activeBoardSummary?.accent)
   const saving = syncState === 'saving'
-  const totalCount = board?.tasks.length ?? 0
-  const doneCount = board ? board.tasks.filter((task) => task.completed).length : 0
-  const donePercent = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
-
-  useEffect(() => {
-    if (!onBoard || !board || totalCount === 0) {
-      prevDoneRef.current = null
-      return
-    }
-    const prev = prevDoneRef.current
-    if (prev && prev.boardId === board.id && prev.percent < 100 && donePercent === 100) {
-      setMilestoneKey((k) => k + 1)
-    }
-    prevDoneRef.current = { boardId: board.id, percent: donePercent }
-  }, [onBoard, board, totalCount, donePercent])
 
   if (!session) return null
 
@@ -225,6 +214,19 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
               checked: focus.notificationsEnabled,
               onSelect: () => void focus.toggleNotifications(),
             },
+            ...(pwa.mode !== 'hidden'
+              ? [
+                  {
+                    id: 'install-app',
+                    label: 'Install app',
+                    icon: Download,
+                    onSelect: () => {
+                      if (pwa.mode === 'ios') setIosInstallOpen(true)
+                      else void pwa.promptInstall()
+                    },
+                  },
+                ]
+              : []),
             ...(permissions.canManageUsers
               ? [
                   {
@@ -248,20 +250,19 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         />
       </div>
 
-      {/* 2px board completion hairline along bottom edge of top bar (pulses once on hitting 100%) */}
-      {onBoard && board ? (
-        <span
-          key={milestoneKey}
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute -bottom-px left-0 h-[2px] w-full origin-left bg-accent transition-transform duration-500 ease-[cubic-bezier(0.2,0,0,1)]',
-            milestoneKey > 0 && donePercent === 100 && 'animate-milestone-pulse',
-          )}
-          style={{ transform: `scaleX(${donePercent / 100})` }}
-        />
-      ) : null}
-
       <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
+
+      <Dialog
+        open={iosInstallOpen}
+        onClose={() => setIosInstallOpen(false)}
+        title="Install lab / todo"
+        size="sm"
+      >
+        <p className="flex items-center gap-2 text-ui text-muted">
+          <Share className="size-4 shrink-0 text-accent" aria-hidden="true" />
+          <span>Share → Add to Home Screen</span>
+        </p>
+      </Dialog>
     </header>
   )
 }

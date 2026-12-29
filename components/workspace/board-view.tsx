@@ -24,6 +24,7 @@ export function BoardView() {
   const {
     board,
     boardLoading,
+    status,
     permissions,
     viewMode,
     setViewMode,
@@ -40,8 +41,26 @@ export function BoardView() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [milestoneKey, setMilestoneKey] = useState(0)
+  const prevDoneRef = useRef<{ boardId: string; percent: number } | null>(null)
   const lastQuickAddTick = useRef(quickAdd.tick)
   const boardId = board?.id ?? null
+
+  const totalCount = board?.tasks.length ?? 0
+  const doneCount = board ? board.tasks.filter((task) => task.completed).length : 0
+  const donePercent = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
+
+  useEffect(() => {
+    if (!board || totalCount === 0) {
+      prevDoneRef.current = null
+      return
+    }
+    const prev = prevDoneRef.current
+    if (prev && prev.boardId === board.id && prev.percent < 100 && donePercent === 100) {
+      setMilestoneKey((k) => k + 1)
+    }
+    prevDoneRef.current = { boardId: board.id, percent: donePercent }
+  }, [board, totalCount, donePercent])
 
   useEffect(() => {
     setShareOpen(false)
@@ -70,9 +89,7 @@ export function BoardView() {
   const hasAnyTasks = board.tasks.length > 0
   const filtersActive = isFilterActive(filters)
   const visibleTasks = filterTasks(board.tasks, filters)
-  const openCount = board.tasks.filter((task) => !task.completed).length
-  const doneCount = board.tasks.length - openCount
-  const donePercent = board.tasks.length > 0 ? Math.round((doneCount / board.tasks.length) * 100) : 0
+  const openCount = board.tasks.length - doneCount
   const showEmpty = !hasAnyTasks || (filtersActive && visibleTasks.length === 0)
 
   async function handleExport(format: 'json' | 'markdown') {
@@ -182,9 +199,14 @@ export function BoardView() {
         <FilterChips className="mt-3" />
 
         <span
+          key={milestoneKey}
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-px left-0 h-[2px] rounded-r-full bg-accent transition-[width] duration-500 ease-[cubic-bezier(0.2,0,0,1)]"
-          style={{ width: `${donePercent}%` }}
+          className={
+            milestoneKey > 0 && donePercent === 100
+              ? 'animate-milestone-pulse pointer-events-none absolute -bottom-px left-0 h-[2px] w-full origin-left bg-accent transition-transform duration-500 ease-[cubic-bezier(0.2,0,0,1)]'
+              : 'pointer-events-none absolute -bottom-px left-0 h-[2px] w-full origin-left bg-accent transition-transform duration-500 ease-[cubic-bezier(0.2,0,0,1)]'
+          }
+          style={{ transform: `scaleX(${donePercent / 100})` }}
         />
       </div>
 
@@ -193,7 +215,9 @@ export function BoardView() {
           role="status"
           className="shrink-0 border-b border-danger/30 bg-danger-soft px-4 py-1.5 font-mono text-[11px] leading-relaxed text-danger sm:px-6"
         >
-          {`SIZE WARNING · ${Math.round(board.sizeWarning.sizeBytes / 1024)} KB — nearing GitHub’s 1 MB Contents API limit. Consider archiving finished tasks.`}
+          {status?.storage === 'r2'
+            ? `SIZE WARNING · ${Math.round(board.sizeWarning.sizeBytes / 1024)} KB — nearing the 1 MB portable board limit for GitHub backup compatibility. Consider archiving finished tasks.`
+            : `SIZE WARNING · ${Math.round(board.sizeWarning.sizeBytes / 1024)} KB — nearing GitHub’s 1 MB Contents API limit. Consider archiving finished tasks.`}
         </div>
       ) : null}
 
