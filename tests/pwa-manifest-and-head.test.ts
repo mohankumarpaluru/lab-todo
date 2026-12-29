@@ -27,4 +27,15 @@ describe('PWA manifest & theme-color head safety', () => {
     expect(layoutSource).toContain('data-lab-theme-color')
     expect(toggleSource).toContain('data-lab-theme-color')
   })
+
+  it('isolates the dynamic Pomodoro favicon to its own unmanaged <link> element', () => {
+    const focusProviderSource = fs.readFileSync(
+      path.join(process.cwd(), 'components/workspace/focus/focus-provider.tsx'),
+      'utf8',
+    )
+
+    expect(focusProviderSource).toContain('data-lab-dynamic-favicon')
+    expect(focusProviderSource).not.toMatch(/querySelector[^;]*link\[rel="icon"\]/)
+    expect(focusProviderSource).not.toContain('removeChild')
+  })
 })
