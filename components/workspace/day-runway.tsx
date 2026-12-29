@@ -9,7 +9,8 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { Play, X } from 'lucide-react'
+import { CalendarArrowDown, Play, X } from 'lucide-react'
+import { downloadDayRunwayIcs } from '@/lib/workspace/calendar-ics'
 import {
   DEFAULT_BLOCK_MINUTES,
   MAX_BLOCK_MINUTES,
@@ -47,6 +48,7 @@ interface DayRunwayProps {
   onSchedule: (task: TodayTask, schedule: TaskSchedule) => void
   onUnschedule: (task: TodayTask) => void
   onFocusBlock: (task: TodayTask, minutes: number) => void
+  onExportIcs?: (count: number, filename: string) => void
   active?: boolean
   className?: string
 }
@@ -57,6 +59,7 @@ export function DayRunway({
   onSchedule,
   onUnschedule,
   onFocusBlock,
+  onExportIcs,
   active = false,
   className,
 }: DayRunwayProps) {
@@ -234,24 +237,45 @@ export function DayRunway({
       data-testid="day-runway"
     >
       {/* Header strip */}
-      <div className="flex items-center justify-between border-b border-line bg-recessed/55 px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
-          <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-ink">
+      <div className="flex items-center justify-between gap-2 border-b border-line bg-recessed/55 px-3.5 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+          <h2 className="truncate font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-ink">
             Day Runway
           </h2>
         </div>
-        <span className="font-mono text-[11px] tabular-nums text-muted">
-          {totalScheduledMinutes > 0
-            ? `${Math.floor(totalScheduledMinutes / 60)}h ${totalScheduledMinutes % 60}m booked`
-            : '08:00 – 20:00'}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="font-mono text-[11px] tabular-nums text-muted">
+            {totalScheduledMinutes > 0
+              ? `${Math.floor(totalScheduledMinutes / 60)}h ${totalScheduledMinutes % 60}m booked`
+              : '08:00 – 20:00'}
+          </span>
+          <button
+            type="button"
+            disabled={scheduledBlocks.length === 0}
+            onClick={() => {
+              const { count, filename } = downloadDayRunwayIcs(day, scheduledBlocks)
+              if (count > 0) onExportIcs?.(count, filename)
+            }}
+            aria-label="Export today's Day Runway blocks as .ics"
+            title={
+              scheduledBlocks.length === 0
+                ? 'Schedule a block to export .ics'
+                : `Export ${scheduledBlocks.length} scheduled ${scheduledBlocks.length === 1 ? 'block' : 'blocks'} (.ics)`
+            }
+            data-runway-export-ics="true"
+            className="lab-press inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] border border-line bg-surface px-1.5 font-mono text-[10px] font-medium text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink disabled:cursor-default disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
+          >
+            <CalendarArrowDown className="size-3 shrink-0" aria-hidden="true" />
+            <span>.ics</span>
+          </button>
+        </div>
       </div>
 
       {/* Two-column scrollable track: dedicated left timestamp gutter + separate grid track */}
       <div
         ref={scrollRef}
-        className="scroll-thin relative min-h-[340px] max-h-[calc(100vh-370px)] overflow-y-auto px-2 py-3 sm:px-3"
+        className="scroll-thin relative min-h-[240px] max-h-[calc(100dvh-470px)] overflow-y-auto px-2 py-3 sm:px-3 lg:min-h-[340px] lg:max-h-[calc(100vh-370px)]"
       >
         <div className="relative flex" style={{ height: TOTAL_HEIGHT }}>
           {/* Dedicated left timestamp gutter — hairlines & needle NEVER slice across labels */}
