@@ -306,7 +306,7 @@ export function AdminUsers() {
             <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-dim">Administration</span>
             <h1 className="text-display font-semibold tracking-[-0.02em] text-ink">Users</h1>
             <p className="font-mono text-meta tabular-nums text-muted">
-              {users.length} accounts <span aria-hidden="true">·</span> {activeCount} active
+              {users.length} {users.length === 1 ? 'account' : 'accounts'} <span aria-hidden="true">·</span> {activeCount} active
             </p>
           </div>
           <Button variant="primary" onClick={() => setCreateOpen(true)} className="lab-press">

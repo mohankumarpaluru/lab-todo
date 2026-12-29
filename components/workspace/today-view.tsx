@@ -5,6 +5,7 @@ import {
   CalendarClock,
   CalendarDays,
   Check,
+  ChevronDown,
   CornerDownLeft,
   GripVertical,
   Layers,
@@ -519,18 +520,24 @@ export function TodayView() {
                   />
                   <div className="flex shrink-0 items-center justify-end gap-1.5">
                     {editableBoards.length > 1 ? (
-                      <select
-                        value={captureBoardId}
-                        onChange={(event) => setCaptureBoardId(event.target.value)}
-                        aria-label="Destination board"
-                        className="field h-8 w-[128px] px-2 font-mono text-[11px]"
-                      >
-                        {editableBoards.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative min-w-0 max-w-[180px] flex-1 sm:w-[158px] sm:flex-none">
+                        <select
+                          value={captureBoardId}
+                          onChange={(event) => setCaptureBoardId(event.target.value)}
+                          aria-label="Destination board"
+                          className="field h-8 w-full truncate pl-2.5 pr-7 font-mono text-[11px]"
+                        >
+                          {editableBoards.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted"
+                        />
+                      </div>
                     ) : null}
                     <button
                       type="button"
@@ -636,6 +643,9 @@ export function TodayView() {
                 onSchedule={handleSchedule}
                 onUnschedule={handleUnschedule}
                 onFocusBlock={launchBlockFocus}
+                onExportIcs={(count, filename) =>
+                  pushToast({ message: `Exported ${count} ${count === 1 ? 'block' : 'blocks'} · ${filename}` })
+                }
                 active={pane === 'runway'}
               />
             </aside>
