@@ -30,7 +30,7 @@ interface QuickAddInputProps {
   onClose: () => void
 }
 
-function QuickAddInput({ columnTitle, onCreate, onClose }: QuickAddInputProps) {
+export function QuickAddInput({ columnTitle, onCreate, onClose }: QuickAddInputProps) {
   const [value, setValue] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const parsed = parseQuickCapture(value)
