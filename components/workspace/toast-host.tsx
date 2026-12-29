@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useFocus } from './focus/focus-provider'
 import { useWorkspace, type Toast } from './workspace-provider'
 
 function ToastItem({ toast }: { toast: Toast }) {
@@ -67,12 +68,13 @@ function ToastItem({ toast }: { toast: Toast }) {
 
 export function ToastHost() {
   const { toasts, session } = useWorkspace()
+  const { stageOpen } = useFocus()
   return (
     <div
       className={cn(
-        'pointer-events-none fixed inset-x-0 z-[75] flex flex-col items-center gap-2 px-4',
-        // Signed-in shells own the bottom edge with the focus dock (and undo bar), so toasts sit above them.
-        session ? 'bottom-32' : 'bottom-4 sm:bottom-6',
+        'pointer-events-none fixed inset-x-0 z-[95] flex flex-col items-center gap-2 px-4',
+        // Signed-in shells own the bottom edge with the focus dock (and undo bar); Tunnel Vision hides the dock.
+        session && !stageOpen ? 'bottom-32' : 'bottom-4 sm:bottom-6',
       )}
     >
       <AnimatePresence initial={false}>

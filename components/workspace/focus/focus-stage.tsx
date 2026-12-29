@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowRight,
   AudioLines,
   Bell,
   BellOff,
@@ -18,7 +19,9 @@ import {
 import { accentDotClass } from '@/lib/workspace/accents'
 import { toggleChecklistItem } from '@/lib/workspace/checklist'
 import { formatDueDate } from '@/lib/workspace/dates'
+import { findInProgressMoveTarget, isFocusAllowedForTask } from '@/lib/workspace/focus-helpers'
 import { getRepository } from '@/lib/workspace/repository-instance'
+import type { Column } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { MarkdownContent } from '../markdown-content'
 import { Button, IconButton } from '../ui/button'
@@ -134,7 +137,7 @@ function PresetButton({
 
 export function FocusStage() {
   const focus = useFocus()
-  const { today, board, updateTask, createTask, permissions } = useWorkspace()
+  const { today, board, updateTask, createTask, moveTask, permissions, pushToast } = useWorkspace()
   const { state, stageOpen: open } = focus
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -143,6 +146,12 @@ export function FocusStage() {
   const mixerRef = useRef<HTMLDivElement>(null)
   const [descriptionOverride, setDescriptionOverride] = useState<string | null>(null)
   const descriptionOverrideRef = useRef<string | null>(null)
+  const [loadedBoardContext, setLoadedBoardContext] = useState<{
+    key: string
+    columns: Column[]
+    columnId: string | null
+  } | null>(null)
+  const [movingToProgress, setMovingToProgress] = useState(false)
   const draftRef = useRef('')
   const focusRef = useRef(focus)
   focusRef.current = focus
@@ -166,7 +175,36 @@ export function FocusStage() {
     setDraft('')
     descriptionOverrideRef.current = null
     setDescriptionOverride(null)
+    setMovingToProgress(false)
   }, [attachmentKey])
+
+  const attachmentOnActiveBoard = Boolean(attachment && board?.id === attachment.boardId)
+  const attachmentEditable = Boolean(attachment?.editable)
+  const attachmentBoardId = attachment?.boardId ?? null
+  const attachmentTaskId = attachment?.taskId ?? null
+
+  useEffect(() => {
+    if (!open || !attachmentKey || !attachmentEditable || !attachmentBoardId || !attachmentTaskId) return
+    if (attachmentOnActiveBoard) return
+    let cancelled = false
+    getRepository()
+      .getBoard(attachmentBoardId)
+      .then((loaded) => {
+        if (cancelled) return
+        const found = loaded.tasks.find((task) => task.id === attachmentTaskId)
+        setLoadedBoardContext({
+          key: attachmentKey,
+          columns: loaded.columns,
+          columnId: found?.columnId ?? null,
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedBoardContext(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, attachmentKey, attachmentEditable, attachmentBoardId, attachmentTaskId, attachmentOnActiveBoard])
 
   const description = attachedTask ? (descriptionOverride ?? attachedTask.description) : ''
 
@@ -298,8 +336,37 @@ export function FocusStage() {
   const isPomodoro = state.mode === 'pomodoro'
   const phaseLabel = isPomodoro ? (state.phase === 'focus' ? 'Focus' : 'Break') : 'Stopwatch'
   const accent = attachment?.accent ?? 'terracotta'
-  const attachable = today?.attachable ?? []
+  const attachable = (today?.attachable ?? []).filter((task) => isFocusAllowedForTask(task))
   const editable = Boolean(attachment?.editable)
+  const activeBoardColumns =
+    attachment && board?.id === attachment.boardId
+      ? board.columns
+      : loadedBoardContext && loadedBoardContext.key === attachmentKey
+        ? loadedBoardContext.columns
+        : null
+  const activeTaskColumnId =
+    attachment && board?.id === attachment.boardId
+      ? board.tasks.find((task) => task.id === attachment.taskId)?.columnId ?? null
+      : loadedBoardContext && loadedBoardContext.key === attachmentKey
+        ? loadedBoardContext.columnId
+        : null
+  const inProgressTarget =
+    editable && !attachedTask?.completed && activeBoardColumns && activeTaskColumnId
+      ? findInProgressMoveTarget(activeBoardColumns, activeTaskColumnId)
+      : null
+
+  async function handleMoveToInProgress(targetColumn: Column) {
+    if (!attachment || !editable || movingToProgress) return
+    setMovingToProgress(true)
+    const ok = await moveTask(attachment.boardId, attachment.taskId, { columnId: targetColumn.id, index: 0 })
+    setMovingToProgress(false)
+    if (ok) {
+      if (attachmentKey && loadedBoardContext?.key === attachmentKey) {
+        setLoadedBoardContext({ ...loadedBoardContext, columnId: targetColumn.id })
+      }
+      pushToast({ message: `Moved to ${targetColumn.title}` })
+    }
+  }
   const canPromote = Boolean(
     editable || permissions.canEditTasks || today?.boards.some((candidate) => candidate.editable),
   )
@@ -655,10 +722,25 @@ export function FocusStage() {
                         Detach
                       </button>
                     </div>
-                    <span className="inline-flex h-6 w-fit items-center gap-1.5 rounded-full border border-line bg-recessed px-2 text-meta text-muted">
-                      <span aria-hidden="true" className={cn('size-1.5 rounded-full', accentDotClass(attachment.accent))} />
-                      {attachment.boardTitle}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex h-6 w-fit items-center gap-1.5 rounded-full border border-line bg-recessed px-2 text-meta text-muted">
+                        <span aria-hidden="true" className={cn('size-1.5 rounded-full', accentDotClass(attachment.accent))} />
+                        {attachment.boardTitle}
+                      </span>
+                      {inProgressTarget ? (
+                        <button
+                          type="button"
+                          data-focus-move-in-progress="true"
+                          disabled={movingToProgress}
+                          onClick={() => void handleMoveToInProgress(inProgressTarget)}
+                          aria-label={`Move task to ${inProgressTarget.title}`}
+                          className="lab-press inline-flex h-6 w-fit items-center gap-1 rounded-full border border-line bg-surface px-2.5 font-mono text-[11px] font-medium text-muted transition-colors hover:border-accent/60 hover:bg-accent-soft hover:text-ink disabled:opacity-50"
+                        >
+                          <ArrowRight className="size-3 text-accent" aria-hidden="true" />
+                          <span>{inProgressTarget.title}</span>
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2">

@@ -186,7 +186,7 @@ export interface WorkspaceContextValue {
 
   createTask: (input: CreateTaskInput) => Promise<Task | null>
   updateTask: (boardId: string, taskId: string, patch: TaskPatch) => Promise<void>
-  moveTask: (boardId: string, taskId: string, target: { columnId: string; index: number }) => Promise<void>
+  moveTask: (boardId: string, taskId: string, target: { columnId: string; index: number }) => Promise<boolean>
   setTaskCompleted: (boardId: string, taskId: string, completed: boolean) => Promise<void>
   setTaskCompletedAnywhere: (boardId: string, taskId: string, completed: boolean) => Promise<void>
   deleteTask: (boardId: string, taskId: string) => void
@@ -526,10 +526,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return false
   }
 
-  function reportError(error: unknown, fallback: string, onRetry?: () => void): boolean {
+  function reportError(error: unknown, fallback: string, onRetry?: () => void, preferFallback = false): boolean {
     if (maybeHandleAuthError(error)) return true
-    const message = error instanceof WorkspaceError ? error.message : fallback
-    const retryable = error instanceof WorkspaceError && error.status === 0 && Boolean(onRetry)
+    const networkFailure = error instanceof WorkspaceError && error.status === 0
+    const message =
+      preferFallback && !networkFailure
+        ? fallback
+        : error instanceof WorkspaceError
+          ? error.message
+          : fallback
+    const retryable = networkFailure && Boolean(onRetry)
     pushToast({
       message,
       tone: 'danger',
@@ -1149,12 +1155,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     seq: number,
     fallbackMessage: string,
     onRetry?: () => void,
+    preferFallback = false,
   ): void {
     if (maybeHandleAuthError(error)) return
 
     const conflict = error instanceof WorkspaceConflictError
     if (conflict) pushToast({ message: CONFLICT_TOAST, tone: 'danger', duration: 4400 })
-    else reportError(error, fallbackMessage, onRetry)
+    else reportError(error, fallbackMessage, onRetry, preferFallback)
 
     const resolution = resolveOptimisticFailure({
       boardId,
@@ -1176,6 +1183,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     mutate: (current: BoardWithTasks) => BoardWithTasks,
     call: () => Promise<BoardWithTasks>,
     fallbackMessage: string,
+    preferFallback = false,
   ): Promise<boolean> {
     const current = boardRef.current
     const matches = current !== null && current.id === boardId
@@ -1191,7 +1199,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch (error) {
-      reportError(error, fallbackMessage)
+      reportError(error, fallbackMessage, undefined, preferFallback)
       return false
     }
 
@@ -1200,9 +1208,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (seq >= 0) applyBoardResult(result, seq)
       return true
     } catch (error) {
-      handleBoardMutationFailure(error, boardId, seq, fallbackMessage, () => {
-        void runBoardMutation(boardId, mutate, call, fallbackMessage)
-      })
+      handleBoardMutationFailure(
+        error,
+        boardId,
+        seq,
+        fallbackMessage,
+        () => {
+          void runBoardMutation(boardId, mutate, call, fallbackMessage, preferFallback)
+        },
+        preferFallback,
+      )
       return false
     }
   }
@@ -1234,13 +1249,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     refreshTodayInBackground()
   }
 
-  async function moveTask(boardId: string, taskId: string, target: { columnId: string; index: number }) {
+  async function moveTask(
+    boardId: string,
+    taskId: string,
+    target: { columnId: string; index: number },
+  ): Promise<boolean> {
     const now = new Date().toISOString()
-    await runBoardMutation(
+    return runBoardMutation(
       boardId,
       (current) => moveTaskInBoard(current, taskId, target, actorId(), now),
       () => getRepository().moveTask(boardId, taskId, target),
-      'That task could not be moved.',
+      "Couldn't move the task",
+      true,
     )
   }
 

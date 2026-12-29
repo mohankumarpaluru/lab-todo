@@ -85,6 +85,7 @@ export function BoardView() {
   }
 
   const canEdit = permissions.canEditTasks
+  const canManageColumns = permissions.canManageColumns
   const canManage = permissions.canManageBoard
   const hasAnyTasks = board.tasks.length > 0
   const filtersActive = isFilterActive(filters)
@@ -247,7 +248,7 @@ export function BoardView() {
           )}
         </div>
       ) : viewMode === 'kanban' ? (
-        <KanbanBoard board={board} canEdit={canEdit} canManageBoard={canManage} />
+        <KanbanBoard board={board} canEdit={canEdit} canManageColumns={canManageColumns} />
       ) : (
         <ListView board={board} canEdit={canEdit} onAddTask={() => setCreateOpen(true)} />
       )}

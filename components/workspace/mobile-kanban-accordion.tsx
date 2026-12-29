@@ -225,7 +225,7 @@ interface MobileColumnSectionProps {
   adding: boolean
   filtersActive: boolean
   canEdit: boolean
-  canManageBoard: boolean
+  canManageColumns: boolean
   activeSpotlightTag: string | null
   onHoverTag: (tag: string | null) => void
   onClickTag: (tag: string) => void
@@ -247,7 +247,7 @@ function MobileColumnSection({
   adding,
   filtersActive,
   canEdit,
-  canManageBoard,
+  canManageColumns,
   activeSpotlightTag,
   onHoverTag,
   onClickTag,
@@ -364,7 +364,7 @@ function MobileColumnSection({
               </button>
             ) : null}
 
-            {canManageBoard ? (
+            {canManageColumns ? (
               <Menu
                 align="end"
                 label={`Column actions for ${column.title}`}
@@ -515,7 +515,7 @@ interface MobileKanbanAccordionProps {
   board: BoardWithTasks
   visibleByColumn: Map<string, Task[]>
   canEdit: boolean
-  canManageBoard: boolean
+  canManageColumns: boolean
   addingColumnId: string | null
   onAddingColumnChange: (columnId: string | null) => void
   activeSpotlightTag: string | null
@@ -527,7 +527,7 @@ export function MobileKanbanAccordion({
   board,
   visibleByColumn,
   canEdit,
-  canManageBoard,
+  canManageColumns,
   addingColumnId,
   onAddingColumnChange,
   activeSpotlightTag,
@@ -662,7 +662,7 @@ export function MobileKanbanAccordion({
           adding={addingColumnId === column.id}
           filtersActive={filtersActive}
           canEdit={canEdit}
-          canManageBoard={canManageBoard}
+          canManageColumns={canManageColumns}
           activeSpotlightTag={activeSpotlightTag}
           onHoverTag={onHoverTag}
           onClickTag={onClickTag}
@@ -680,7 +680,7 @@ export function MobileKanbanAccordion({
         />
       ))}
 
-      {canManageBoard ? (
+      {canManageColumns ? (
         <div className="px-4 pt-3">
           {addingColumn ? (
             <input

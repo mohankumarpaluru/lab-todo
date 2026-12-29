@@ -144,6 +144,7 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
   }
 
   function launchFocus(task: Task) {
+    if (task.completed) return
     if (canEdit) {
       focus.startWithTask({
         boardId: board.id,
@@ -359,15 +360,17 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
                         <Star className="size-3.5" fill={task.isTodayFocus ? 'currentColor' : 'none'} aria-hidden="true" />
                       </button>
                     ) : null}
-                    <button
-                      type="button"
-                      onClick={() => launchFocus(task)}
-                      aria-label={canEdit ? `Focus on “${task.title}”` : `Start a focus timer for “${task.title}”`}
-                      title="Focus"
-                      className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted transition-[opacity,background-color,color] duration-[120ms] hover:bg-raised hover:text-accent md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
-                    >
-                      <Play className="size-3.5" aria-hidden="true" />
-                    </button>
+                    {!task.completed ? (
+                      <button
+                        type="button"
+                        onClick={() => launchFocus(task)}
+                        aria-label={canEdit ? `Focus on “${task.title}”` : `Start a focus timer for “${task.title}”`}
+                        title="Focus"
+                        className="inline-flex size-7 items-center justify-center rounded-[6px] text-muted transition-[opacity,background-color,color] duration-[120ms] hover:bg-raised hover:text-accent md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                      >
+                        <Play className="size-3.5" aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 </td>
               </tr>
@@ -447,14 +450,16 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
                     <Star className="size-3.5" fill={task.isTodayFocus ? 'currentColor' : 'none'} aria-hidden="true" />
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={() => launchFocus(task)}
-                  aria-label={canEdit ? `Focus on “${task.title}”` : `Start a focus timer for “${task.title}”`}
-                  className="inline-flex size-8 items-center justify-center rounded-[6px] text-muted transition-colors duration-[120ms] hover:bg-raised hover:text-ink"
-                >
-                  <Play className="size-3.5" aria-hidden="true" />
-                </button>
+                {!task.completed ? (
+                  <button
+                    type="button"
+                    onClick={() => launchFocus(task)}
+                    aria-label={canEdit ? `Focus on “${task.title}”` : `Start a focus timer for “${task.title}”`}
+                    className="inline-flex size-8 items-center justify-center rounded-[6px] text-muted transition-colors duration-[120ms] hover:bg-raised hover:text-ink"
+                  >
+                    <Play className="size-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
             </div>
           </li>

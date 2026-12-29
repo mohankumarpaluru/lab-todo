@@ -491,6 +491,7 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
   }
 
   function focusSelectedTask(task: PreviewTask) {
+    if (task.completed) return
     onClose()
     if (task.editable) {
       focus.startWithTask({
@@ -522,7 +523,7 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
       onClose()
     } else if (previewTask && (event.altKey || event.metaKey || event.ctrlKey)) {
       const k = event.key.toLowerCase()
-      if (k === 'f') {
+      if (k === 'f' && !previewTask.completed) {
         event.preventDefault()
         focusSelectedTask(previewTask)
       } else if (k === 't' && previewTask.editable) {
@@ -723,14 +724,16 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
                             </div>
 
                             <div className="mt-4 flex flex-wrap gap-1.5 border-t border-line pt-3">
-                              <button
-                                type="button"
-                                onClick={() => focusSelectedTask(previewTask)}
-                                className="lab-press inline-flex h-7 items-center gap-1 rounded-[7px] bg-accent px-2.5 text-[11px] font-medium text-on-accent"
-                              >
-                                <Play className="size-3" fill="currentColor" aria-hidden="true" />
-                                Focus
-                              </button>
+                              {!previewTask.completed ? (
+                                <button
+                                  type="button"
+                                  onClick={() => focusSelectedTask(previewTask)}
+                                  className="lab-press inline-flex h-7 items-center gap-1 rounded-[7px] bg-accent px-2.5 text-[11px] font-medium text-on-accent"
+                                >
+                                  <Play className="size-3" fill="currentColor" aria-hidden="true" />
+                                  Focus
+                                </button>
+                              ) : null}
                               {previewTask.editable ? (
                                 <>
                                   <button

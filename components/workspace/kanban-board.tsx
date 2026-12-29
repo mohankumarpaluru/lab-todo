@@ -39,7 +39,7 @@ interface DropTarget {
 interface KanbanBoardProps {
   board: BoardWithTasks
   canEdit: boolean
-  canManageBoard: boolean
+  canManageColumns: boolean
 }
 
 interface ActiveRect {
@@ -47,7 +47,7 @@ interface ActiveRect {
   height: number
 }
 
-export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps) {
+export function KanbanBoard({ board, canEdit, canManageColumns }: KanbanBoardProps) {
   const {
     filters,
     moveTask,
@@ -436,7 +436,7 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
           board={board}
           visibleByColumn={visibleByColumn}
           canEdit={canEdit}
-          canManageBoard={canManageBoard}
+          canManageColumns={canManageColumns}
           addingColumnId={mobileAddingColumnId}
           onAddingColumnChange={setMobileAddingColumnId}
           activeSpotlightTag={activeSpotlightTag}
@@ -489,7 +489,7 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
                 columnIndex={index}
                 tasks={visibleByColumn.get(column.id) ?? []}
                 canEdit={canEdit}
-                canManageBoard={canManageBoard}
+                canManageColumns={canManageColumns}
                 activeId={activeId}
                 dropSlot={dropTarget && dropTarget.columnId === column.id ? dropTarget.slot : null}
                 lastDroppedTaskId={lastDroppedTaskId}
@@ -513,7 +513,7 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
               />
             ))}
 
-            {canManageBoard ? (
+            {canManageColumns ? (
               <div className="flex h-full shrink-0 flex-col pt-1">
                 {addingColumn ? (
                   <input
