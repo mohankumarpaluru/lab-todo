@@ -95,7 +95,7 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
                 <button
                   {...props}
                   aria-label={`Board: ${activeBoardTitle}. Switch board`}
-                  className="lab-press inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-transparent px-1.5 text-ui font-medium text-ink transition-colors hover:border-line hover:bg-raised sm:min-w-0 sm:max-w-[230px] sm:gap-1.5 sm:px-2"
+                  className="lab-press inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-transparent px-1.5 text-ui font-medium text-ink transition-colors hover:border-line hover:bg-raised sm:min-w-0 sm:shrink sm:max-w-[230px] sm:gap-1.5 sm:px-2"
                 >
                   <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', accentDotClass(activeAccent))} />
                   <span className="hidden truncate sm:inline">{activeBoardTitle}</span>
@@ -146,13 +146,13 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
           type="button"
           onClick={onOpenPalette}
           aria-label="Open command lens"
-          className="hidden h-8 w-[148px] items-center gap-2 rounded-[8px] border border-line bg-recessed pl-2.5 pr-1.5 text-ui text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink sm:inline-flex lg:w-[200px]"
+          className="hidden h-8 w-[184px] items-center gap-2 rounded-[8px] border border-line bg-recessed pl-2.5 pr-1.5 text-ui text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink lg:inline-flex xl:w-[200px]"
         >
           <Search className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="flex-1 truncate text-left">Search…</span>
           <Kbd>{modifier}K</Kbd>
         </button>
-        <IconButton label="Open command lens" onClick={onOpenPalette} className="sm:hidden">
+        <IconButton label="Open command lens" onClick={onOpenPalette} className="lg:hidden">
           <Search className="size-4" aria-hidden="true" />
         </IconButton>
 
@@ -161,7 +161,7 @@ export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
         {onBoard ? (
           <div className="flex items-center">
             <span
-              className="hidden w-[58px] pr-1 text-right font-mono text-[11px] tabular-nums text-dim sm:inline"
+              className="hidden w-[58px] pr-1 text-right font-mono text-[11px] tabular-nums text-dim lg:inline"
               aria-live="polite"
             >
               {saving ? 'SAVING' : 'SAVED'}

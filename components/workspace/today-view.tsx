@@ -50,6 +50,7 @@ function TodayRow({ task, day, starsFull, onQuickSchedule }: TodayRowProps) {
   const focus = useFocus()
 
   function launch() {
+    if (task.completed) return
     if (task.editable) {
       focus.startWithTask({
         boardId: task.boardId,
@@ -133,9 +134,9 @@ function TodayRow({ task, day, starsFull, onQuickSchedule }: TodayRowProps) {
 
         {/* Compact single-line metadata row */}
         <div className="mt-1 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] text-muted">
-          <span className="inline-flex min-w-0 shrink items-center gap-1.5">
+          <span className="inline-flex min-w-0 shrink items-center gap-1.5" title={task.boardTitle}>
             <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', accentDotClass(task.boardAccent))} />
-            <span className="max-w-[116px] truncate">{task.boardTitle}</span>
+            <span className="hidden max-w-[116px] truncate sm:inline">{task.boardTitle}</span>
           </span>
           <PriorityMark priority={task.priority} className="shrink-0" />
           {due ? (
@@ -204,15 +205,17 @@ function TodayRow({ task, day, starsFull, onQuickSchedule }: TodayRowProps) {
           </IconButton>
         ) : null}
 
-        <button
-          type="button"
-          onClick={launch}
-          aria-label={task.editable ? `Focus on ${task.title}` : `Start a local focus timer for ${task.title}`}
-          className="lab-press inline-flex h-7 items-center gap-1 rounded-[7px] border border-line bg-surface px-2 font-mono text-[11px] font-medium text-ink hover:border-accent/60 hover:bg-raised"
-        >
-          <Play className="size-3 text-accent" fill="currentColor" aria-hidden="true" />
-          <span className="hidden sm:inline">Focus</span>
-        </button>
+        {!task.completed ? (
+          <button
+            type="button"
+            onClick={launch}
+            aria-label={task.editable ? `Focus on ${task.title}` : `Start a local focus timer for ${task.title}`}
+            className="lab-press inline-flex h-7 items-center gap-1 rounded-[7px] border border-line bg-surface px-2 font-mono text-[11px] font-medium text-ink hover:border-accent/60 hover:bg-raised"
+          >
+            <Play className="size-3 text-accent" fill="currentColor" aria-hidden="true" />
+            <span className="hidden sm:inline">Focus</span>
+          </button>
+        ) : null}
       </div>
     </li>
   )
@@ -350,6 +353,7 @@ export function TodayView() {
   }
 
   function launchBlockFocus(task: TodayTask, minutes: number) {
+    if (task.completed) return
     focus.startScheduled(
       {
         boardId: task.boardId,

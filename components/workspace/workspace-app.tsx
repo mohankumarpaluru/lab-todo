@@ -179,7 +179,7 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
         if (route.name === 'board' && cursorTaskId && board) {
           event.preventDefault()
           const targetTask = board.tasks.find((item) => item.id === cursorTaskId)
-          if (targetTask) {
+          if (targetTask && !targetTask.completed) {
             if (permissions.canEditTasks) {
               focus.startWithTask({
                 boardId: board.id,

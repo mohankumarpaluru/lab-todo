@@ -2,6 +2,7 @@ import type { BoardAccess } from './types'
 
 export interface Permissions {
   canEditTasks: boolean
+  canManageColumns: boolean
   canManageBoard: boolean
   canCreateBoard: boolean
   canManageUsers: boolean
@@ -16,6 +17,7 @@ export function permissionsFor(session: { role: 'admin' | 'user' } | null, acces
   const isAdmin = session?.role === 'admin'
   return {
     canEditTasks: access === 'owner' || access === 'editor',
+    canManageColumns: access === 'owner' || access === 'editor',
     canManageBoard: access === 'owner',
     canCreateBoard: isAdmin,
     canManageUsers: isAdmin,
@@ -31,6 +33,6 @@ export const BOARD_ACCESS_LABEL: Record<BoardAccess, string> = {
 
 export const ROLE_META: Record<BoardAccess, { label: string; summary: string }> = {
   owner: { label: 'Board Owner', summary: 'Manage boards, columns, sharing and tasks' },
-  editor: { label: 'Editor', summary: 'Create and edit tasks, no board settings' },
+  editor: { label: 'Editor', summary: 'Create and edit tasks and columns, no board settings' },
   viewer: { label: 'Viewer', summary: 'Read-only. Filter and export stay active' },
 }

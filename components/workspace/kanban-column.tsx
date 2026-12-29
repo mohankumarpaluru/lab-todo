@@ -30,7 +30,7 @@ interface QuickAddInputProps {
   onClose: () => void
 }
 
-function QuickAddInput({ columnTitle, onCreate, onClose }: QuickAddInputProps) {
+export function QuickAddInput({ columnTitle, onCreate, onClose }: QuickAddInputProps) {
   const [value, setValue] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const parsed = parseQuickCapture(value)
@@ -86,7 +86,7 @@ interface KanbanColumnProps {
   columnIndex: number
   tasks: Task[]
   canEdit: boolean
-  canManageBoard: boolean
+  canManageColumns: boolean
   activeId: string | null
   dropSlot: number | null
   lastDroppedTaskId?: string | null
@@ -111,7 +111,7 @@ export function KanbanColumn({
   columnIndex,
   tasks,
   canEdit,
-  canManageBoard,
+  canManageColumns,
   activeId,
   dropSlot,
   lastDroppedTaskId = null,
@@ -203,7 +203,7 @@ export function KanbanColumn({
       <header
         className={cn(
           'shrink-0 items-center gap-1.5 pl-1 pr-0.5 md:flex md:h-10',
-          renaming || canEdit || canManageBoard ? 'flex h-9' : 'hidden',
+          renaming || canEdit || canManageColumns ? 'flex h-9' : 'hidden',
         )}
       >
         {renaming ? (
@@ -244,7 +244,7 @@ export function KanbanColumn({
                   <Plus className="size-4" aria-hidden="true" />
                 </IconButton>
               ) : null}
-              {canManageBoard ? (
+              {canManageColumns ? (
                 <Menu
                   align="end"
                   label={`Column actions for ${column.title}`}

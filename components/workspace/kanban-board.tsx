@@ -20,14 +20,13 @@ import {
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { Plus, X } from 'lucide-react'
-import { columnStatusDotClass } from '@/lib/workspace/accents'
 import { columnTasks } from '@/lib/workspace/board-ops'
 import { filterTasks } from '@/lib/workspace/filters'
 import { getKanbanNeighborTaskId } from '@/lib/workspace/kanban-nav'
 import type { BoardWithTasks, Task } from '@/lib/workspace/types'
-import { cn } from '@/lib/utils'
 import { useFocus } from './focus/focus-provider'
 import { KanbanColumn } from './kanban-column'
+import { MobileKanbanAccordion } from './mobile-kanban-accordion'
 import { TaskCardStatic } from './task-card'
 import { useWorkspace } from './workspace-provider'
 
@@ -40,7 +39,7 @@ interface DropTarget {
 interface KanbanBoardProps {
   board: BoardWithTasks
   canEdit: boolean
-  canManageBoard: boolean
+  canManageColumns: boolean
 }
 
 interface ActiveRect {
@@ -48,7 +47,7 @@ interface ActiveRect {
   height: number
 }
 
-export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps) {
+export function KanbanBoard({ board, canEdit, canManageColumns }: KanbanBoardProps) {
   const {
     filters,
     moveTask,
@@ -78,16 +77,16 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
   const columnRefs = useRef(new Map<string, HTMLElement>())
   const dragEndedAt = useRef(0)
   const lastQuickAddTick = useRef(quickAdd.tick)
-  const lastPillUpdate = useRef(0)
 
   const [activeId, setActiveId] = useState<string | null>(null)
   const [dragWidth, setDragWidth] = useState<number | undefined>(undefined)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const [lastDroppedTaskId, setLastDroppedTaskId] = useState<string | null>(null)
-  const [addingColumnId, setAddingColumnId] = useState<string | null>(null)
+  // Keep desktop and mobile quick-add state strictly separate so hidden inputs never react.
+  const [desktopAddingColumnId, setDesktopAddingColumnId] = useState<string | null>(null)
+  const [mobileAddingColumnId, setMobileAddingColumnId] = useState<string | null>(null)
   const [addingColumn, setAddingColumn] = useState(false)
   const [newColumnTitle, setNewColumnTitle] = useState('')
-  const [pillColumnId, setPillColumnId] = useState<string>(board.columns[0]?.id ?? '')
   const [hoveredTag, setHoveredTag] = useState<string | null>(null)
   const [pinnedTag, setPinnedTag] = useState<string | null>(null)
 
@@ -139,9 +138,6 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
   }, [visibleTasks, board.columns])
 
   const activeTask = activeId ? board.tasks.find((task) => task.id === activeId) ?? null : null
-  const resolvedPillId = board.columns.some((column) => column.id === pillColumnId)
-    ? pillColumnId
-    : board.columns[0]?.id ?? ''
 
   const registerListRef = useCallback((columnId: string, element: HTMLDivElement | null) => {
     if (element) listRefs.current.set(columnId, element)
@@ -161,7 +157,6 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     const left =
       element.getBoundingClientRect().left - scroller.getBoundingClientRect().left + scroller.scrollLeft - 16
     scroller.scrollTo({ left: Math.max(0, left), behavior: reduce ? 'auto' : 'smooth' })
-    setPillColumnId(columnId)
   }, [])
 
   useEffect(() => {
@@ -171,21 +166,27 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
     const target =
       quickAdd.columnId ?? board.columns.find((column) => !column.isDone)?.id ?? board.columns[0]?.id
     if (!target) return
-    setAddingColumnId(target)
-    setPillColumnId(target)
-    const frame = requestAnimationFrame(() => scrollToColumn(target))
-    return () => cancelAnimationFrame(frame)
+    if (window.matchMedia('(min-width: 768px)').matches) {
+      setDesktopAddingColumnId(target)
+      const frame = requestAnimationFrame(() => scrollToColumn(target))
+      return () => cancelAnimationFrame(frame)
+    }
+    setMobileAddingColumnId(target)
+    return undefined
   }, [quickAdd, canEdit, board.columns, scrollToColumn])
 
-  // Clear pinned spotlight when switching boards.
+  // Clear pinned spotlight and quick-add inputs when switching boards.
   useEffect(() => {
     setPinnedTag(null)
     setHoveredTag(null)
+    setDesktopAddingColumnId(null)
+    setMobileAddingColumnId(null)
   }, [board.id])
 
-  // 2D Gliding Keyboard Cursor (J/K/H/L, Enter, X) & Esc spotlight clear.
+  // 2D Gliding Keyboard Cursor (J/K/H/L, Enter, X) & Esc spotlight clear (desktop only).
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (!window.matchMedia('(min-width: 768px)').matches) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       const target = event.target as HTMLElement | null
       const typing =
@@ -387,27 +388,8 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
 
   const shouldIgnoreClick = useCallback(() => Date.now() - dragEndedAt.current < 250, [])
 
-  function handleScroll() {
-    const scroller = scrollerRef.current
-    if (!scroller) return
-    const now = performance.now()
-    if (now - lastPillUpdate.current < 60) return
-    lastPillUpdate.current = now
-    const edge = scroller.getBoundingClientRect().left + 24
-    let closestId = ''
-    let closestDistance = Number.POSITIVE_INFINITY
-    for (const [columnId, element] of columnRefs.current) {
-      const distance = Math.abs(element.getBoundingClientRect().left - edge)
-      if (distance < closestDistance) {
-        closestDistance = distance
-        closestId = columnId
-      }
-    }
-    if (closestId) setPillColumnId((previous) => (previous === closestId ? previous : closestId))
-  }
-
-  function handleAddingChange(columnId: string, adding: boolean) {
-    setAddingColumnId((previous) => {
+  function handleDesktopAddingChange(columnId: string, adding: boolean) {
+    setDesktopAddingColumnId((previous) => {
       if (adding) return columnId
       return previous === columnId ? null : previous
     })
@@ -448,150 +430,140 @@ export function KanbanBoard({ board, canEdit, canManageBoard }: KanbanBoardProps
         </div>
       ) : null}
 
-      {/* Mobile column quick-jump pills */}
-      <div className="no-scrollbar shrink-0 overflow-x-auto px-4 pb-2 pt-2 md:hidden">
-        <div className="flex w-max gap-1.5" role="tablist" aria-label="Board columns">
-          {board.columns.map((column) => {
-            const selected = resolvedPillId === column.id
-            return (
-              <button
-                key={column.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => scrollToColumn(column.id)}
-                className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-meta font-medium transition-colors duration-[120ms]',
-                  selected ? 'border-line-strong bg-raised text-ink' : 'border-transparent text-muted hover:text-ink',
-                )}
-              >
-                <span aria-hidden="true" className={cn('size-1.5 rounded-full', columnStatusDotClass(column))} />
-                {column.title}
-                <span className="font-mono tabular-nums text-dim">{visibleByColumn.get(column.id)?.length ?? 0}</span>
-              </button>
-            )
-          })}
-        </div>
+      {/* Mobile collapsible vertical status accordion (zero @dnd-kit, single vertical scroller) */}
+      <div className="flex min-h-0 flex-1 flex-col md:hidden">
+        <MobileKanbanAccordion
+          board={board}
+          visibleByColumn={visibleByColumn}
+          canEdit={canEdit}
+          canManageColumns={canManageColumns}
+          addingColumnId={mobileAddingColumnId}
+          onAddingColumnChange={setMobileAddingColumnId}
+          activeSpotlightTag={activeSpotlightTag}
+          onHoverTag={setHoveredTag}
+          onClickTag={handleClickTag}
+        />
       </div>
 
-      <DndContext
-        sensors={sensors}
-        collisionDetection={collisionDetection}
-        onDragStart={handleDragStart}
-        onDragOver={handleDragMove}
-        onDragMove={handleDragMove}
-        onDragEnd={handleDragEnd}
-        onDragCancel={handleDragCancel}
-        accessibility={{
-          screenReaderInstructions: {
-            draggable:
-              'To pick up a task, focus its drag handle and press Space. Use the arrow keys to move between columns and positions, press Space again to drop, or press Escape to cancel.',
-          },
-          announcements: {
-            onDragStart: ({ active }) => `Picked up task ${titleOf(active.id)}.`,
-            onDragOver: ({ active, over }) => {
-              const columnId = (over?.data.current as { columnId?: string } | undefined)?.columnId
-              const position = dropTarget && dropTarget.columnId === columnId ? dropTarget.index + 1 : undefined
-              return `Task ${titleOf(active.id)} is over ${columnTitle(columnId)}${position ? `, position ${position}` : ''}.`
+      {/* Desktop horizontal Kanban (CSS-only switch: SSR-safe with zero hydration flip) */}
+      <div className="hidden min-h-0 flex-1 flex-col md:flex">
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collisionDetection}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragMove}
+          onDragMove={handleDragMove}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+          accessibility={{
+            screenReaderInstructions: {
+              draggable:
+                'To pick up a task, focus its drag handle and press Space. Use the arrow keys to move between columns and positions, press Space again to drop, or press Escape to cancel.',
             },
-            onDragEnd: ({ active, over }) => {
-              const columnId = (over?.data.current as { columnId?: string } | undefined)?.columnId
-              return columnId
-                ? `Dropped task ${titleOf(active.id)} in ${columnTitle(columnId)}.`
-                : `Dropped task ${titleOf(active.id)}.`
+            announcements: {
+              onDragStart: ({ active }) => `Picked up task ${titleOf(active.id)}.`,
+              onDragOver: ({ active, over }) => {
+                const columnId = (over?.data.current as { columnId?: string } | undefined)?.columnId
+                const position = dropTarget && dropTarget.columnId === columnId ? dropTarget.index + 1 : undefined
+                return `Task ${titleOf(active.id)} is over ${columnTitle(columnId)}${position ? `, position ${position}` : ''}.`
+              },
+              onDragEnd: ({ active, over }) => {
+                const columnId = (over?.data.current as { columnId?: string } | undefined)?.columnId
+                return columnId
+                  ? `Dropped task ${titleOf(active.id)} in ${columnTitle(columnId)}.`
+                  : `Dropped task ${titleOf(active.id)}.`
+              },
+              onDragCancel: ({ active }) => `Cancelled dragging task ${titleOf(active.id)}.`,
             },
-            onDragCancel: ({ active }) => `Cancelled dragging task ${titleOf(active.id)}.`,
-          },
-        }}
-      >
-        <div
-          ref={scrollerRef}
-          onScroll={handleScroll}
-          className="scroll-thin relative flex min-h-0 flex-1 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-auto scroll-px-4 pb-1 pl-4 pr-6 pt-2 md:snap-none md:gap-5 md:overflow-y-hidden md:scroll-px-6 md:pl-6 md:pr-6"
+          }}
         >
-          {board.columns.map((column, index) => (
-            <KanbanColumn
-              key={column.id}
-              board={board}
-              column={column}
-              columnIndex={index}
-              tasks={visibleByColumn.get(column.id) ?? []}
-              canEdit={canEdit}
-              canManageBoard={canManageBoard}
-              activeId={activeId}
-              dropSlot={dropTarget && dropTarget.columnId === column.id ? dropTarget.slot : null}
-              lastDroppedTaskId={lastDroppedTaskId}
-              staggerEnabled={staggerBoardId === board.id}
-              selectedCursorTaskId={cursorTaskId}
-              activeSpotlightTag={activeSpotlightTag}
-              onHoverTag={setHoveredTag}
-              onClickTag={handleClickTag}
-              shouldIgnoreClick={shouldIgnoreClick}
-              registerListRef={registerListRef}
-              registerColumnRef={registerColumnRef}
-              adding={addingColumnId === column.id}
-              onAddingChange={(adding) => handleAddingChange(column.id, adding)}
-              onCreateTask={(columnId, input) => {
-                void createTask({ boardId: board.id, columnId, ...input })
-              }}
-              onOpenTask={openTask}
-              onToggleComplete={(taskId, completed) => {
-                void setTaskCompleted(board.id, taskId, completed)
-              }}
-            />
-          ))}
+          <div
+            ref={scrollerRef}
+            className="scroll-thin relative flex min-h-0 flex-1 gap-5 overflow-x-auto overflow-y-hidden scroll-px-6 pb-1 pl-6 pr-6 pt-2"
+          >
+            {board.columns.map((column, index) => (
+              <KanbanColumn
+                key={column.id}
+                board={board}
+                column={column}
+                columnIndex={index}
+                tasks={visibleByColumn.get(column.id) ?? []}
+                canEdit={canEdit}
+                canManageColumns={canManageColumns}
+                activeId={activeId}
+                dropSlot={dropTarget && dropTarget.columnId === column.id ? dropTarget.slot : null}
+                lastDroppedTaskId={lastDroppedTaskId}
+                staggerEnabled={staggerBoardId === board.id}
+                selectedCursorTaskId={cursorTaskId}
+                activeSpotlightTag={activeSpotlightTag}
+                onHoverTag={setHoveredTag}
+                onClickTag={handleClickTag}
+                shouldIgnoreClick={shouldIgnoreClick}
+                registerListRef={registerListRef}
+                registerColumnRef={registerColumnRef}
+                adding={desktopAddingColumnId === column.id}
+                onAddingChange={(adding) => handleDesktopAddingChange(column.id, adding)}
+                onCreateTask={(columnId, input) => {
+                  void createTask({ boardId: board.id, columnId, ...input })
+                }}
+                onOpenTask={openTask}
+                onToggleComplete={(taskId, completed) => {
+                  void setTaskCompleted(board.id, taskId, completed)
+                }}
+              />
+            ))}
 
-          {canManageBoard ? (
-            <div className="flex h-full shrink-0 snap-start flex-col pt-1">
-              {addingColumn ? (
-                <input
-                  autoFocus
-                  value={newColumnTitle}
-                  onChange={(event) => setNewColumnTitle(event.target.value)}
-                  onBlur={() => void submitNewColumn()}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      void submitNewColumn()
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault()
-                      setNewColumnTitle('')
-                      setAddingColumn(false)
-                    }
-                  }}
-                  placeholder="Column name"
-                  aria-label="New column name"
-                  maxLength={40}
-                  autoComplete="off"
-                  className="field h-8 w-[200px] bg-surface text-ui"
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingColumn(true)}
-                  className="lab-press inline-flex h-8 w-[132px] items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-line-strong/70 bg-surface/40 px-2.5 text-ui text-muted transition-colors duration-[120ms] hover:border-accent/60 hover:text-ink"
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  Add column
-                </button>
-              )}
-            </div>
-          ) : null}
+            {canManageColumns ? (
+              <div className="flex h-full shrink-0 flex-col pt-1">
+                {addingColumn ? (
+                  <input
+                    autoFocus
+                    value={newColumnTitle}
+                    onChange={(event) => setNewColumnTitle(event.target.value)}
+                    onBlur={() => void submitNewColumn()}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        void submitNewColumn()
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault()
+                        setNewColumnTitle('')
+                        setAddingColumn(false)
+                      }
+                    }}
+                    placeholder="Column name"
+                    aria-label="New column name"
+                    maxLength={40}
+                    autoComplete="off"
+                    className="field h-8 w-[200px] bg-surface text-ui"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddingColumn(true)}
+                    className="lab-press inline-flex h-8 w-[132px] items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-line-strong/70 bg-surface/40 px-2.5 text-ui text-muted transition-colors duration-[120ms] hover:border-accent/60 hover:text-ink"
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Add column
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </div>
 
-        </div>
-
-        <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' }}>
-          {activeTask ? (
-            <motion.div
-              style={{ width: dragWidth, rotate: dragTilt }}
-              className="pointer-events-none origin-center"
-            >
-              <TaskCardStatic task={activeTask} className="shadow-drag" />
-            </motion.div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+          <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' }}>
+            {activeTask ? (
+              <motion.div
+                style={{ width: dragWidth, rotate: dragTilt }}
+                className="pointer-events-none origin-center"
+              >
+                <TaskCardStatic task={activeTask} className="shadow-drag" />
+              </motion.div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      </div>
     </div>
   )
 }
