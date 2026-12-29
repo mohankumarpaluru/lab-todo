@@ -24,6 +24,7 @@ export const metadata: Metadata = {
   title: { default: 'lab / todo', template: '%s · lab / todo' },
   description: 'A private daily task, Kanban, and focus workspace.',
   applicationName: 'lab / todo',
+  manifest: '/todo/manifest.webmanifest',
   robots: { index: false, follow: false },
   icons: {
     icon: [
@@ -31,7 +32,7 @@ export const metadata: Metadata = {
       { url: '/todo/icon-dark-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: dark)' },
       { url: '/todo/icon-light-32x32.png', sizes: '32x32', type: 'image/png', media: '(prefers-color-scheme: light)' },
     ],
-    apple: [{ url: '/todo/apple-icon.png', sizes: '180x180', type: 'image/png' }],
+    apple: [{ url: '/todo/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
 }
 
@@ -46,8 +47,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 }
 
-// Applied before first paint so Obsidian, Warm Paper, and E-Ink Mono never flash.
-const themeScript = `(function(){try{var root=document.documentElement;var raw=localStorage.getItem('lab-todo:surface')||localStorage.getItem('lab-todo-theme')||localStorage.getItem('lab-todo:theme');var mat=(raw==='obsidian'||raw==='paper'||raw==='eink')?raw:raw==='dark'?'obsidian':raw==='light'?'paper':(window.matchMedia('(prefers-color-scheme: light)').matches?'paper':'obsidian');var theme=mat==='obsidian'?'dark':mat==='eink'?'eink':'light';root.setAttribute('data-theme',theme);root.classList.toggle('dark',mat==='obsidian');root.classList.toggle('eink',mat==='eink');root.classList.toggle('light',mat!=='obsidian');}catch(e){document.documentElement.setAttribute('data-theme','dark');document.documentElement.classList.add('dark');}})();`
+// Applied before first paint so Obsidian, Warm Paper, E-Ink Mono, and Android theme-color never flash.
+const themeScript = `(function(){try{var root=document.documentElement;var raw=localStorage.getItem('lab-todo:surface')||localStorage.getItem('lab-todo-theme')||localStorage.getItem('lab-todo:theme');var mat=(raw==='obsidian'||raw==='paper'||raw==='eink')?raw:raw==='dark'?'obsidian':raw==='light'?'paper':(window.matchMedia('(prefers-color-scheme: light)').matches?'paper':'obsidian');var theme=mat==='obsidian'?'dark':mat==='eink'?'eink':'light';var color=mat==='obsidian'?'#0B0B0A':mat==='eink'?'#F8F8F8':'#F5F4EE';root.setAttribute('data-theme',theme);root.classList.toggle('dark',mat==='obsidian');root.classList.toggle('eink',mat==='eink');root.classList.toggle('light',mat!=='obsidian');var metas=document.querySelectorAll('meta[name="theme-color"]');if(metas.length>0){metas[0].removeAttribute('media');metas[0].setAttribute('content',color);for(var i=1;i<metas.length;i++){metas[i].parentNode.removeChild(metas[i]);}}else{var m=document.createElement('meta');m.setAttribute('name','theme-color');m.setAttribute('content',color);document.head.appendChild(m);}}catch(e){document.documentElement.setAttribute('data-theme','dark');document.documentElement.classList.add('dark');}})();`
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

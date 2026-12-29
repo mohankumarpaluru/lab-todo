@@ -14,6 +14,8 @@ interface QuickCaptureDialogProps {
   onClose: () => void
   /** Preselects a board when capture is opened from inside one. */
   defaultBoardId?: string | null
+  /** Optional text pre-filled from PWA share_target or shortcut. */
+  initialText?: string
 }
 
 function editableBoards(boards: BoardSummary[]): BoardSummary[] {
@@ -41,7 +43,7 @@ function SelectWrap({ children }: { children: React.ReactNode }) {
  * Dock capture surface: natural-language input that lands a task on any board
  * the member can edit, stripping `!priority`, `@due` and `#tag` tokens.
  */
-export function QuickCaptureDialog({ open, onClose, defaultBoardId }: QuickCaptureDialogProps) {
+export function QuickCaptureDialog({ open, onClose, defaultBoardId, initialText = '' }: QuickCaptureDialogProps) {
   const { boards, board: activeBoard, createTask, pushToast } = useWorkspace()
   const fieldId = useId()
   const [value, setValue] = useState('')
@@ -58,14 +60,14 @@ export function QuickCaptureDialog({ open, onClose, defaultBoardId }: QuickCaptu
   useEffect(() => {
     if (!open) return
     const preferred = options.find((item) => item.id === defaultBoardId) ?? options.find((item) => item.id === activeBoard?.id) ?? options[0]
-    setValue('')
+    setValue(initialText.slice(0, 240))
     setBoardId(preferred?.id ?? '')
     setColumnId(defaultColumnId(preferred))
     setError(null)
     setBusy(false)
     // Reset only when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+  }, [open, initialText])
 
   function changeBoard(nextId: string) {
     const next = options.find((item) => item.id === nextId)

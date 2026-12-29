@@ -262,7 +262,7 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
   const activeAccent = route.name === 'board' ? resolveAccent(board?.accent) : 'terracotta'
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas">
+    <div className="flex h-dvh flex-col overflow-hidden overscroll-y-contain bg-canvas">
       <a
         href="#workspace-main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[95] focus:rounded-card focus:border focus:border-line focus:bg-surface focus:px-3 focus:py-2 focus:text-ui focus:text-ink"

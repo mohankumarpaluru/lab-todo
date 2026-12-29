@@ -21,7 +21,8 @@ Browser (client components)
                  ├─ validation     src/lib/schemas.ts (Zod for API bodies + stored files)
                  └─ file store     src/lib/store/files.ts
                       └─ FileTransport
-                           ├─ GitHubContentsTransport  (production: GitHub Contents API)
+                           ├─ R2FileTransport          (recommended production: Cloudflare R2 via aws4fetch)
+                           ├─ GitHubContentsTransport  (production fallback: GitHub Contents API)
                            └─ LocalFileTransport       (development fallback under .data/store)
 ```
 
@@ -105,6 +106,11 @@ Never prefix these with `NEXT_PUBLIC_`.
 
 | Variable | Purpose |
 |---|---|
+| `STORAGE_BACKEND` | Optional explicit selector: `r2`, `github`, or `local` (auto-selects `r2` if all 4 `R2_*` vars are set, else `github`, else `local` in dev). |
+| `R2_ACCOUNT_ID` | Cloudflare account ID hosting the dedicated R2 bucket. |
+| `R2_ACCESS_KEY_ID` | R2 S3 API token Access Key ID (**Object Read & Write** scoped to `R2_BUCKET` only). |
+| `R2_SECRET_ACCESS_KEY` | R2 S3 API token Secret Access Key. |
+| `R2_BUCKET` | Dedicated bucket name (e.g. `lab-todo-data`). |
 | `GITHUB_PAT` | Fine-grained token with **Contents: Read and write** on `GITHUB_DATA_REPO` only. |
 | `GITHUB_OWNER` | `mohankumarpaluru` |
 | `GITHUB_DATA_REPO` | `lab-todo-data` |
@@ -115,8 +121,74 @@ Never prefix these with `NEXT_PUBLIC_`.
 | `GITHUB_BRANCH` | Optional branch in the data repo (default branch when omitted). |
 | `TODO_LOCAL_DATA_DIR` | Local development only: overrides `.data/store`. |
 
-See `.env.example`. In production (`NODE_ENV=production`) missing variables fail closed: the app
-shows a setup screen and APIs return `503`, without revealing any values.
+Check `GET /todo/api/status` anytime to confirm which storage mode is active (`{ storage, backend: 'r2' | 'github' | 'local', configured }`; zero secrets are ever returned).
+
+### Cloudflare R2 setup (recommended production backend)
+
+1. In Cloudflare Dashboard → **R2 Object Storage**, create a dedicated bucket named `lab-todo-data` (keep public access disabled).
+2. Create an **R2 API Token** with permission **Object Read & Write**, scoped strictly to *Apply to specific buckets only* → `lab-todo-data`.
+3. Copy `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET=lab-todo-data` into Vercel (and `.env.local` if running sync scripts locally).
+4. Optional one-time migration from your existing private GitHub repo (uses native Node 24; always preview with `--dry-run` first):
+   ```bash
+   pnpm migrate:github-to-r2 -- --dry-run
+   pnpm migrate:github-to-r2
+   ```
+   Or move in either direction anytime (individual `boards/{id}.json` files are always copied *before* `boards/index.json`; add `--force` only when intentionally overwriting differing target files):
+   ```bash
+   pnpm sync:storage -- --from github --to r2 --dry-run
+   pnpm sync:storage -- --from r2 --to github --force
+   ```
+5. Set `STORAGE_BACKEND=r2` in Vercel and redeploy. Verify `https://lab.runs-on.dev/todo/api/status` reports `"backend":"r2"`.
+
+#### Optional nightly R2 → GitHub backup workflow (`mohankumarpaluru/lab-todo-data`)
+
+Add `.github/workflows/backup-r2.yml` to your **private data repository** (`mohankumarpaluru/lab-todo-data`), with repository secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET`:
+
+```yaml
+name: Nightly R2 Backup
+
+on:
+  schedule:
+    - cron: '15 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync JSON objects from Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          aws s3 sync "s3://${R2_BUCKET}" . \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --exclude ".git/*" \
+            --exclude ".github/*" \
+            --exclude "README.md"
+
+      - name: Commit backup only when files changed
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to back up."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "backup: sync R2 snapshot $(date -u +%Y-%m-%d)"
+          git push
+```
+
+*(Note: this workflow is self-contained inside the private data repo and uses AWS CLI directly against R2's S3 endpoint—no dependency on the app repo.)*
 
 ### Private GitHub data repository setup
 
@@ -259,6 +331,8 @@ pnpm dev         # local preview at http://localhost:3000/todo
 | `tests/focus-today.test.ts` | `logFocusSession`, `toggleTodayFocus`, Today aggregation, quick-capture parsing. |
 | `tests/dev-login.test.ts` | Dev-only login hint gating (shown only in local mode while bootstrap password is active). |
 | `tests/ai-studio-helpers.test.ts` | Command lens parser, 14-day Focus Rhythm rollup, Kanban 2D nav, triage/snooze/scratchpad helpers, overlap lanes, tag tone hashing, `resetRepository()`. |
+| `tests/r2-transport.test.ts` | `R2FileTransport` SigV4 signing, `If-None-Match` 304, `If-Match`/`If-None-Match: *`, `412`/`409` conflicts, idempotent `DELETE`, `STORAGE_BACKEND` config selection & fail-closed prod checks, `/api/status` `backend` field, and `syncStorage` ordering/dry-run/force safety. |
+| `tests/network-resilience.test.ts` | `ApiWorkspaceRepository` jittered `GET` retries (`502`/`503`/`504`/`429`/drop), `AbortController` timeout handling, offline vs. proxy error copy, `didMutationLand` `sha`-advance guard, fresh-`sha` adoption on unlanded reconciliation, and queue recovery. |
 
 ---
 
