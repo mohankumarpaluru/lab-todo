@@ -11,6 +11,7 @@ import {
   Play,
   RotateCcw,
   SkipForward,
+  Square,
   Volume2,
   VolumeX,
 } from 'lucide-react'
@@ -328,13 +329,14 @@ export function FocusStage() {
           }}
         >
           <DotSpotlight />
-          <header className="relative z-20 flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-line px-4 sm:px-8">
-            <div className="flex items-center gap-3">
+          <header className="relative z-20 flex h-[58px] shrink-0 items-center justify-between gap-2 border-b border-line px-3 sm:gap-3 sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
               <Segmented
                 size="sm"
                 ariaLabel="Focus timer mode"
                 value={state.mode}
                 onChange={(mode) => focus.selectMode(mode as FocusMode)}
+                className="[&>button]:px-2 sm:[&>button]:px-2.5"
                 options={[
                   { value: 'pomodoro', label: 'Pomodoro' },
                   { value: 'stopwatch', label: 'Stopwatch' },
@@ -345,7 +347,7 @@ export function FocusStage() {
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               {/* TE-SYNTH / 03 Soundscapes mixer toggle */}
               <div className="relative" ref={mixerRef}>
                 <button
@@ -354,7 +356,7 @@ export function FocusStage() {
                   aria-expanded={mixerOpen}
                   aria-label="Toggle TE-SYNTH soundscapes mixer"
                   className={cn(
-                    'lab-press inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-2.5 font-mono text-[11px] font-medium transition-colors',
+                    'lab-press inline-flex size-7 items-center justify-center gap-1.5 rounded-[8px] border font-mono text-[11px] font-medium transition-colors sm:h-8 sm:w-auto sm:px-2.5',
                     synthActive || mixerOpen
                       ? 'border-accent/60 bg-accent-soft text-ink'
                       : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink',
@@ -397,7 +399,7 @@ export function FocusStage() {
                 }
                 data-notify-toggle="true"
                 className={cn(
-                  'lab-press inline-flex size-8 items-center justify-center rounded-[8px] border border-line bg-surface transition-colors duration-[120ms] hover:border-line-strong',
+                  'lab-press inline-flex size-7 items-center justify-center rounded-[8px] border border-line bg-surface transition-colors duration-[120ms] hover:border-line-strong sm:size-8',
                   focus.notificationsEnabled ? 'border-accent/50 bg-accent-soft text-accent' : 'text-muted hover:text-ink',
                 )}
               >
@@ -414,7 +416,7 @@ export function FocusStage() {
                 aria-pressed={focus.audioEnabled}
                 aria-label={focus.audioEnabled ? 'Audio on. Mute sounds' : 'Audio off. Unmute sounds'}
                 className={cn(
-                  'lab-press inline-flex size-8 items-center justify-center rounded-[8px] border border-line bg-surface transition-colors duration-[120ms] hover:border-line-strong',
+                  'lab-press inline-flex size-7 items-center justify-center rounded-[8px] border border-line bg-surface transition-colors duration-[120ms] hover:border-line-strong sm:size-8',
                   focus.audioEnabled ? 'text-ink' : 'text-muted',
                 )}
               >
@@ -425,17 +427,28 @@ export function FocusStage() {
                 )}
               </button>
 
-              <Button variant="ghost" size="sm" onClick={focus.endSession}>
-                End focus
-              </Button>
+              <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-line sm:block" />
               <button
                 type="button"
                 onClick={focus.closeStage}
-                aria-label="Collapse focus stage (Esc)"
-                className="lab-press inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-line bg-surface px-2.5 font-mono text-[11px] font-medium text-ink hover:border-line-strong"
+                aria-label="Minimize to dock (Esc)"
+                title="Minimize to dock — timer keeps running (Esc)"
+                data-focus-minimize="stage"
+                className="lab-press inline-flex size-8 items-center justify-center gap-1.5 rounded-[8px] border border-line bg-surface font-mono text-[11px] font-medium text-muted transition-colors duration-[120ms] hover:border-line-strong hover:text-ink sm:h-8 sm:w-auto sm:px-2.5"
               >
-                <Minimize2 className="size-3.5 text-muted" aria-hidden="true" />
-                <span className="hidden sm:inline">Esc</span>
+                <Minimize2 className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Dock</span>
+              </button>
+              <button
+                type="button"
+                onClick={focus.endSession}
+                aria-label="Stop and exit focus timer"
+                title="Stop timer and exit focus"
+                data-focus-stop="stage"
+                className="lab-press inline-flex size-8 items-center justify-center gap-1.5 rounded-[8px] border border-line-strong bg-surface text-[12px] font-medium text-danger transition-colors duration-[120ms] hover:border-danger/50 hover:bg-danger-soft hover:text-danger sm:h-8 sm:w-auto sm:px-2.5 sm:text-ink"
+              >
+                <Square className="size-3 text-danger" fill="currentColor" aria-hidden="true" />
+                <span className="hidden whitespace-nowrap sm:inline">End focus</span>
               </button>
             </div>
           </header>
@@ -596,7 +609,7 @@ export function FocusStage() {
                   <Kbd>J</Kbd> scratchpad
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Kbd>Esc</Kbd> collapse
+                  <Kbd>Esc</Kbd> dock
                 </span>
               </p>
             </section>
