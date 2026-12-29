@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   SkipForward,
+  Square,
   Undo2,
   Volume2,
   VolumeX,
@@ -258,7 +259,7 @@ export function FocusDock({ accent }: FocusDockProps) {
                   running && 'dock-active-glow',
                 )}
               >
-                <span className="inline-flex min-w-0 max-w-[92px] items-center gap-1.5 sm:max-w-[180px]">
+                <span className="inline-flex min-w-0 max-w-[76px] items-center gap-1.5 sm:max-w-[180px]">
                   <span
                     aria-hidden="true"
                     className={cn('size-2 shrink-0 rounded-full', accentDotClass(attachment?.accent ?? accent))}
@@ -305,7 +306,12 @@ export function FocusDock({ accent }: FocusDockProps) {
                       <Play className="size-3.5" fill="currentColor" aria-hidden="true" />
                     )}
                   </button>
-                  <IconButton label="Reset timer" size="sm" onClick={focus.reset} className="rounded-full">
+                  <IconButton
+                    label="Reset timer"
+                    size="sm"
+                    onClick={focus.reset}
+                    className="hidden rounded-full sm:inline-flex"
+                  >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
                   </IconButton>
                   <IconButton
@@ -321,14 +327,30 @@ export function FocusDock({ accent }: FocusDockProps) {
                       label={`Complete “${attachment.title}” and log focus`}
                       size="sm"
                       onClick={() => void focus.completeAttached()}
-                      className="rounded-full text-accent hover:bg-accent-soft hover:text-accent"
+                      className="size-7 rounded-full text-accent hover:bg-accent-soft hover:text-accent sm:size-8"
                     >
                       <Check className="size-3.5" aria-hidden="true" />
                     </IconButton>
                   ) : null}
-                  <IconButton label="Expand focus stage" size="sm" onClick={focus.openStage} className="rounded-full">
+                  <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-line" />
+                  <IconButton
+                    label="Expand focus stage"
+                    size="sm"
+                    onClick={focus.openStage}
+                    className="size-7 rounded-full sm:size-8"
+                  >
                     <Maximize2 className="size-3.5" aria-hidden="true" />
                   </IconButton>
+                  <button
+                    type="button"
+                    onClick={focus.endSession}
+                    aria-label="Stop and exit focus timer"
+                    title="Stop & exit focus"
+                    data-focus-stop="dock"
+                    className="lab-press inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-danger transition-colors duration-[120ms] hover:border-danger/50 hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:text-muted sm:hover:text-danger"
+                  >
+                    <Square className="size-3" fill="currentColor" aria-hidden="true" />
+                  </button>
                 </span>
               </motion.div>
             ) : (

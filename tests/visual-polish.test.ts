@@ -1,10 +1,14 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildDynamicFaviconHref,
+  formatFocusStopMessage,
   formatTabTitle,
   getNotificationPermission,
   sendPhaseNotification,
 } from '@/lib/workspace/browser-notify'
+import { formatDuration } from '@/lib/workspace/dates'
 
 describe('browser-notify helpers', () => {
   afterEach(() => {
@@ -97,5 +101,36 @@ describe('browser-notify helpers', () => {
     expect(calls[1].options?.silent).toBe(true)
     expect(focused).toBe(false)
     expect(closed).toBe(false)
+  })
+})
+
+describe('focus stop / exit controls', () => {
+  it('formats stop toast accurately for unpersisted, short, and logged sessions', () => {
+    expect(formatFocusStopMessage({ loggedSeconds: 0, persisted: true, formatSpan: formatDuration })).toBe(
+      'Focus stopped',
+    )
+    expect(formatFocusStopMessage({ loggedSeconds: 180, persisted: false, formatSpan: formatDuration })).toBe(
+      'Focus stopped',
+    )
+    expect(formatFocusStopMessage({ loggedSeconds: 240, persisted: true, formatSpan: formatDuration })).toBe(
+      'Focus stopped · 4m logged',
+    )
+  })
+
+  it('orders minimize before Stop/End focus on both dock and stage with matching Esc dock hint', () => {
+    const dock = fs.readFileSync(path.join(process.cwd(), 'components/workspace/focus/focus-dock.tsx'), 'utf8')
+    const stage = fs.readFileSync(path.join(process.cwd(), 'components/workspace/focus/focus-stage.tsx'), 'utf8')
+
+    expect(dock.indexOf('Expand focus stage')).toBeGreaterThan(-1)
+    expect(dock.indexOf('data-focus-stop="dock"')).toBeGreaterThan(dock.indexOf('Expand focus stage'))
+
+    const minimizeIdx = stage.indexOf('data-focus-minimize="stage"')
+    const stopIdx = stage.indexOf('data-focus-stop="stage"')
+    expect(minimizeIdx).toBeGreaterThan(-1)
+    expect(stopIdx).toBeGreaterThan(minimizeIdx)
+    expect(stage).toContain('<Kbd>Esc</Kbd> dock')
+    expect(stage).not.toContain('<Kbd>Esc</Kbd> collapse')
+    // Only one Stop / End button on the stage (dial transport row stays symmetric: Reset · Pause/Start · Skip).
+    expect(stage.match(/onClick=\{focus\.endSession\}/g)).toHaveLength(1)
   })
 })

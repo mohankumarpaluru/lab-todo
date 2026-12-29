@@ -41,6 +41,19 @@ export function formatTabTitle({
   return `${prefix}${display} · ${cleanLabel} — ${baseTitle}`
 }
 
+export function formatFocusStopMessage({
+  loggedSeconds,
+  persisted,
+  formatSpan,
+}: {
+  loggedSeconds: number
+  persisted: boolean
+  formatSpan: (seconds: number) => string
+}): string {
+  if (!persisted || loggedSeconds <= 0) return 'Focus stopped'
+  return `Focus stopped · ${formatSpan(loggedSeconds)} logged`
+}
+
 export function buildDynamicFaviconHref(phase: FaviconPhase): string {
   const svg =
     phase === 'focus'

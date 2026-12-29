@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   buildDynamicFaviconHref,
+  formatFocusStopMessage,
   formatTabTitle,
   getNotificationPermission,
   requestNotificationPermission,
@@ -474,10 +475,19 @@ export function FocusProvider({ children }: { children: ReactNode }) {
 
   const endSession = useCallback(() => {
     const current = stateRef.current
-    logOnStop(current, elapsedFor(current, Date.now()))
+    const nextLogged = logOnStop(current, elapsedFor(current, Date.now()))
+    const loggedDelta = Math.max(0, nextLogged - current.loggedSeconds)
+    const persisted = Boolean(current.attachment?.editable)
     updateState(idleFrom(current))
     setStageOpen(false)
     soundEngine.playDetent(audioRef.current)
+    toastRef.current({
+      message: formatFocusStopMessage({
+        loggedSeconds: loggedDelta,
+        persisted,
+        formatSpan: formatDuration,
+      }),
+    })
   }, [logOnStop, updateState])
 
   const settledInterval = (current: PersistedFocusState) => {
