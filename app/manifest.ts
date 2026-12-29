@@ -57,6 +57,7 @@ export default function manifest(): MetadataRoute.Manifest {
     share_target: {
       action: '/todo/today',
       method: 'GET',
+      enctype: 'application/x-www-form-urlencoded',
       params: {
         title: 'shareTitle',
         text: 'shareText',

@@ -99,7 +99,7 @@
   --focus-stage-bg: rgba(245, 244, 238, 0.94);
 
   /* Precision dot-matrix & hardware bevels */
-  --dot-grid-color: rgba(22, 22, 20, 0.058);
+  --dot-grid-color: rgba(22, 22, 20, 0.098);
   --grid-hairline: rgba(22, 22, 20, 0.024);
   --canvas-dot: var(--dot-grid-color);
   --wash-alpha: 0.048;

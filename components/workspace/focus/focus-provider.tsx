@@ -217,7 +217,6 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef(false)
   const notifyRef = useRef(false)
   const originalTitleRef = useRef<string | null>(null)
-  const originalIconRef = useRef<string | null>(null)
   const finishingRef = useRef(false)
   const logRef = useRef(workspace.logFocusSession)
   const completeRef = useRef(workspace.setTaskCompletedAnywhere)
@@ -734,19 +733,14 @@ export function FocusProvider({ children }: { children: ReactNode }) {
   const onLoginRoute = workspace.route.name === 'login'
   const canShowTabIndicator = Boolean(workspace.session) && !workspace.session?.mustChangePassword && !onLoginRoute && active
 
-  // Live document.title countdown + dynamic SVG favicon (never overrides /login; restores cleanly on stop/sign-out/unmount).
+  // Live document.title countdown + dynamic SVG favicon (never overrides /login or mutates React-managed icon links).
   useEffect(() => {
     if (typeof document === 'undefined') return
     if (originalTitleRef.current === null) originalTitleRef.current = document.title
-    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-    if (link && originalIconRef.current === null) originalIconRef.current = link.href
 
     const restore = () => {
       if (originalTitleRef.current !== null) document.title = originalTitleRef.current
-      const currentLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-      if (currentLink && originalIconRef.current !== null && currentLink.href !== originalIconRef.current) {
-        currentLink.href = originalIconRef.current
-      }
+      document.querySelector<HTMLLinkElement>('link[data-lab-dynamic-favicon="true"]')?.remove()
     }
 
     if (!canShowTabIndicator) {
@@ -765,13 +759,13 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     const phase: FaviconPhase =
       state.status === 'running' ? (state.phase === 'break' ? 'break' : 'focus') : 'paused'
     const iconHref = buildDynamicFaviconHref(phase)
-    let iconLink = link
+    let iconLink = document.querySelector<HTMLLinkElement>('link[data-lab-dynamic-favicon="true"]')
     if (!iconLink) {
       iconLink = document.createElement('link')
       iconLink.rel = 'icon'
       iconLink.type = 'image/svg+xml'
+      iconLink.setAttribute('data-lab-dynamic-favicon', 'true')
       document.head.appendChild(iconLink)
-      if (originalIconRef.current === null) originalIconRef.current = '/todo/icon.svg'
     }
     iconLink.href = iconHref
   }, [canShowTabIndicator, state.status, state.phase, state.attachment?.title, state.sessionLabel, displayClock])
@@ -780,8 +774,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
     return () => {
       if (typeof document === 'undefined') return
       if (originalTitleRef.current !== null) document.title = originalTitleRef.current
-      const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-      if (link && originalIconRef.current !== null) link.href = originalIconRef.current
+      document.querySelector<HTMLLinkElement>('link[data-lab-dynamic-favicon="true"]')?.remove()
     }
   }, [])
 

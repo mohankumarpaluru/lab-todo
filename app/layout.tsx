@@ -38,17 +38,15 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   colorScheme: 'dark light',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f5f4ee' },
-    { media: '(prefers-color-scheme: dark)', color: '#0b0b0a' },
-  ],
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
 }
 
 // Applied before first paint so Obsidian, Warm Paper, E-Ink Mono, and Android theme-color never flash.
-const themeScript = `(function(){try{var root=document.documentElement;var raw=localStorage.getItem('lab-todo:surface')||localStorage.getItem('lab-todo-theme')||localStorage.getItem('lab-todo:theme');var mat=(raw==='obsidian'||raw==='paper'||raw==='eink')?raw:raw==='dark'?'obsidian':raw==='light'?'paper':(window.matchMedia('(prefers-color-scheme: light)').matches?'paper':'obsidian');var theme=mat==='obsidian'?'dark':mat==='eink'?'eink':'light';var color=mat==='obsidian'?'#0B0B0A':mat==='eink'?'#F8F8F8':'#F5F4EE';root.setAttribute('data-theme',theme);root.classList.toggle('dark',mat==='obsidian');root.classList.toggle('eink',mat==='eink');root.classList.toggle('light',mat!=='obsidian');var metas=document.querySelectorAll('meta[name="theme-color"]');if(metas.length>0){metas[0].removeAttribute('media');metas[0].setAttribute('content',color);for(var i=1;i<metas.length;i++){metas[i].parentNode.removeChild(metas[i]);}}else{var m=document.createElement('meta');m.setAttribute('name','theme-color');m.setAttribute('content',color);document.head.appendChild(m);}}catch(e){document.documentElement.setAttribute('data-theme','dark');document.documentElement.classList.add('dark');}})();`
+// Intentionally creates/updates an unmanaged <meta name="theme-color"> node instead of mutating or
+// deleting Next.js viewport metadata nodes (which React 19 tracks as HostHoistable fibers).
+const themeScript = `(function(){try{var root=document.documentElement;var raw=localStorage.getItem('lab-todo:surface')||localStorage.getItem('lab-todo-theme')||localStorage.getItem('lab-todo:theme');var mat=(raw==='obsidian'||raw==='paper'||raw==='eink')?raw:raw==='dark'?'obsidian':raw==='light'?'paper':(window.matchMedia('(prefers-color-scheme: light)').matches?'paper':'obsidian');var theme=mat==='obsidian'?'dark':mat==='eink'?'eink':'light';var color=mat==='obsidian'?'#0B0B0A':mat==='eink'?'#F8F8F8':'#F5F4EE';root.setAttribute('data-theme',theme);root.classList.toggle('dark',mat==='obsidian');root.classList.toggle('eink',mat==='eink');root.classList.toggle('light',mat!=='obsidian');var meta=document.querySelector('meta[name="theme-color"][data-lab-theme-color]');if(!meta){meta=document.createElement('meta');meta.setAttribute('name','theme-color');meta.setAttribute('data-lab-theme-color','true');document.head.appendChild(meta);}meta.setAttribute('content',color);}catch(e){document.documentElement.setAttribute('data-theme','dark');document.documentElement.classList.add('dark');}})();`
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

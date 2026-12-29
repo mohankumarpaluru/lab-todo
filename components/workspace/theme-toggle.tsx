@@ -51,19 +51,15 @@ const THEME_COLOR: Record<SurfaceMaterial, string> = {
 function syncThemeColorMeta(mode: SurfaceMaterial) {
   if (typeof document === 'undefined') return
   const color = THEME_COLOR[mode]
-  const metas = document.querySelectorAll('meta[name="theme-color"]')
-  if (metas.length > 0) {
-    metas[0].removeAttribute('media')
-    metas[0].setAttribute('content', color)
-    for (let i = 1; i < metas.length; i += 1) {
-      metas[i].parentNode?.removeChild(metas[i])
-    }
-  } else {
-    const meta = document.createElement('meta')
+  // Never remove React-managed viewport <meta> nodes; manage our own single tag in <head>.
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"][data-lab-theme-color]')
+  if (!meta) {
+    meta = document.createElement('meta')
     meta.setAttribute('name', 'theme-color')
-    meta.setAttribute('content', color)
+    meta.setAttribute('data-lab-theme-color', 'true')
     document.head.appendChild(meta)
   }
+  meta.setAttribute('content', color)
 }
 
 function applySurfaceClasses(mode: SurfaceMaterial) {
