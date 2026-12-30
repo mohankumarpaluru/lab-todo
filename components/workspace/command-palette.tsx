@@ -144,7 +144,7 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
         })
       }
     }
-    for (const task of today?.attachable ?? []) {
+    for (const task of today?.searchable ?? today?.attachable ?? []) {
       const key = `${task.boardId}:${task.id}`
       if (map.has(key)) continue
       map.set(key, {
@@ -166,7 +166,7 @@ export function CommandPalette({ open, onClose, onOpenShortcuts }: CommandPalett
       })
     }
     return [...map.values()]
-  }, [board, today?.attachable, permissions.canEditTasks])
+  }, [board, today?.searchable, today?.attachable, permissions.canEditTasks])
 
   const items = useMemo<CommandItem[]>(() => {
     const list: CommandItem[] = []

@@ -1,9 +1,10 @@
+import { resolveBoardMode } from './board-ops'
 import { WorkspaceConflictError, WorkspaceError } from './errors'
 import type { BoardExportPayload, WorkspaceRepository, WorkspaceStatus } from './repository'
 import type {
-  Board,
   BoardAccent,
   BoardAccess,
+  BoardMode,
   BoardShare,
   BoardSizeWarning,
   BoardSummary,
@@ -81,6 +82,7 @@ export function didMutationLand(input: {
   if (patchBody) {
     if (typeof patchBody.title === 'string' && latestBoard.title !== patchBody.title) return { landed: false }
     if (typeof patchBody.accent === 'string' && latestBoard.accent !== patchBody.accent) return { landed: false }
+    if (typeof patchBody.mode === 'string' && resolveBoardMode(latestBoard) !== patchBody.mode) return { landed: false }
     if (Array.isArray(patchBody.shares)) {
       const target = JSON.stringify(patchBody.shares)
       const actual = JSON.stringify(latestBoard.shares.map((s) => ({ userId: s.userId, role: s.role })))
@@ -97,7 +99,16 @@ export function didMutationLand(input: {
     const match = latestBoard.tasks.find(
       (t) => !prevIds.has(t.id) && t.title === op.title && t.columnId === op.columnId,
     )
-    return match ? { landed: true, task: match } : { landed: false }
+    if (!match) return { landed: false }
+    if (
+      resolveBoardMode(latestBoard) === 'team' &&
+      latestBoard.shares.length > 0 &&
+      op.assigneeId !== undefined &&
+      (match.assigneeId ?? null) !== (op.assigneeId ?? null)
+    ) {
+      return { landed: false }
+    }
+    return { landed: true, task: match }
   }
 
   if (type === 'task.delete') {
@@ -111,7 +122,12 @@ export function didMutationLand(input: {
     const patch = (op.patch ?? {}) as Record<string, unknown>
     if (!task) return { landed: false }
     for (const [key, value] of Object.entries(patch)) {
-      if (!sameValue((task as unknown as Record<string, unknown>)[key], value)) return { landed: false }
+      const actual = (task as unknown as Record<string, unknown>)[key]
+      if (key === 'assigneeId') {
+        if ((actual ?? null) !== (value ?? null)) return { landed: false }
+        continue
+      }
+      if (!sameValue(actual, value)) return { landed: false }
     }
     return { landed: true, task }
   }
@@ -504,10 +520,14 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     }
   }
 
-  async createBoard(title: string, accent?: BoardAccent): Promise<BoardWithTasks> {
+  async createBoard(title: string, accent?: BoardAccent, mode?: BoardMode): Promise<BoardWithTasks> {
     const res = await this.send('/boards', {
       method: 'POST',
-      body: { title, ...(accent !== undefined ? { accent } : null) },
+      body: {
+        title,
+        ...(accent !== undefined ? { accent } : null),
+        ...(mode !== undefined ? { mode } : null),
+      },
     })
     const data = await this.handle(res)
     if (!data || !data.board || typeof data.sha !== 'string') {
@@ -587,8 +607,17 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     return this.acceptBoard(data as unknown as BoardPayload)
   }
 
-  async renameBoard(boardId: string, title: string, accent?: BoardAccent): Promise<Board> {
-    const patchBody = { title, ...(accent !== undefined ? { accent } : null) }
+  async renameBoard(
+    boardId: string,
+    title: string,
+    accent?: BoardAccent,
+    mode?: BoardMode,
+  ): Promise<BoardWithTasks> {
+    const patchBody = {
+      title,
+      ...(accent !== undefined ? { accent } : null),
+      ...(mode !== undefined ? { mode } : null),
+    }
     const { board } = await this.sendBoardRequest(
       boardId,
       `/boards/${encodeURIComponent(boardId)}`,
@@ -601,7 +630,19 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     return board
   }
 
-  async setBoardShares(boardId: string, shares: BoardShare[]): Promise<Board> {
+  async setBoardMode(boardId: string, mode: BoardMode): Promise<BoardWithTasks> {
+    const patchBody = { mode }
+    const { board } = await this.sendBoardRequest(
+      boardId,
+      `/boards/${encodeURIComponent(boardId)}`,
+      'PATCH',
+      (expectedSha) => ({ body: { expectedSha, mode } }),
+      { patchBody },
+    )
+    return board
+  }
+
+  async setBoardShares(boardId: string, shares: BoardShare[]): Promise<BoardWithTasks> {
     const patchBody = { shares }
     const { board } = await this.sendBoardRequest(
       boardId,
@@ -668,6 +709,7 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
       ...(input.priority !== undefined ? { priority: input.priority } : null),
       ...(input.tags !== undefined ? { tags: input.tags } : null),
       ...(input.dueDate !== undefined ? { dueDate: input.dueDate } : null),
+      ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId } : null),
     })
     const task = data.task as Task | undefined
     if (!task) throw new WorkspaceError('That task could not be created.')
@@ -754,6 +796,7 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
       boards: list(data?.boards),
       tasks: list(data?.tasks),
       attachable: list(data?.attachable),
+      searchable: Array.isArray(data?.searchable) ? (data.searchable as TodayPayload['searchable']) : undefined,
       completedToday: list(data?.completedToday),
       focus: {
         seconds: typeof focus.seconds === 'number' ? focus.seconds : 0,

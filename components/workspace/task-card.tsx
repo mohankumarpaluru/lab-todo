@@ -6,10 +6,11 @@ import { motion } from 'motion/react'
 import { Check, GripVertical, Play, Star } from 'lucide-react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { formatDueDate, formatDuration } from '@/lib/workspace/dates'
+import { formatAssigneeOptionLabel, isTeamMode, resolveAssigneeDisplay, type ResolvedAssignee } from '@/lib/workspace/members'
 import type { Task } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { useFocus } from './focus/focus-provider'
-import { ChecklistBadge, PriorityMark, TagPill } from './ui/bits'
+import { ChecklistBadge, Initials, PriorityMark, TagPill } from './ui/bits'
 import { TaskCheckbox } from './ui/checkbox'
 import { useWorkspace } from './workspace-provider'
 
@@ -87,6 +88,7 @@ interface TaskMetaProps {
   completed: boolean
   onToggleTodayFocus?: () => void
   showTodayStar?: boolean
+  assignee?: ResolvedAssignee | null
   activeSpotlightTag?: string | null
   onHoverTag?: (tag: string | null) => void
   onClickTag?: (tag: string) => void
@@ -97,6 +99,7 @@ export function TaskMeta({
   completed,
   onToggleTodayFocus,
   showTodayStar = false,
+  assignee = null,
   activeSpotlightTag = null,
   onHoverTag,
   onClickTag,
@@ -126,6 +129,15 @@ export function TaskMeta({
           <ChecklistBadge description={task.description} />
           <FocusBadges task={task} />
         </div>
+        {assignee ? (
+          <span
+            className="inline-flex shrink-0 items-center"
+            title={`Assigned to ${formatAssigneeOptionLabel(assignee)}`}
+            aria-label={`Assigned to ${formatAssigneeOptionLabel(assignee)}`}
+          >
+            <Initials name={assignee.displayName} className="size-5 text-[9px]" />
+          </span>
+        ) : null}
         {showTodayStar && onToggleTodayFocus ? (
           <button
             type="button"
@@ -234,8 +246,9 @@ export function SortableTaskCard({
     data: { type: 'task', columnId: task.columnId },
     disabled: !canEdit,
   })
-  const { board, toggleTodayFocus } = useWorkspace()
+  const { board, toggleTodayFocus, users } = useWorkspace()
   const focus = useFocus()
+  const assignee = isTeamMode(board) ? resolveAssigneeDisplay(task, board, users) : null
   const [pending, setPending] = useState<boolean | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pointerDown = listeners?.onPointerDown as ((event: ReactPointerEvent) => void) | undefined
@@ -370,6 +383,7 @@ export function SortableTaskCard({
                 task={task}
                 completed={completed}
                 showTodayStar={canEdit}
+                assignee={assignee}
                 activeSpotlightTag={activeSpotlightTag}
                 onHoverTag={onHoverTag}
                 onClickTag={onClickTag}

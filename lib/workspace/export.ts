@@ -19,6 +19,7 @@ export function boardToJson(board: BoardWithTasks, users: User[]): string {
       id: board.id,
       title: board.title,
       owner: nameOf(board.ownerId),
+      mode: board.mode === 'team' ? 'team' : 'individual',
       createdAt: board.createdAt,
       updatedAt: board.updatedAt,
       updatedBy: nameOf(board.updatedBy),
@@ -36,6 +37,9 @@ export function boardToJson(board: BoardWithTasks, users: User[]): string {
         tags: task.tags,
         dueDate: task.dueDate,
         completed: task.completed,
+        ...(board.mode === 'team' || task.assigneeId
+          ? { assignee: task.assigneeId ? nameOf(task.assigneeId) : null }
+          : null),
         createdAt: task.createdAt,
         createdBy: nameOf(task.createdBy),
         updatedAt: task.updatedAt,
@@ -85,6 +89,9 @@ export function boardToMarkdown(board: BoardWithTasks, users: User[]): string {
         lines.push(`  - Due: ${text}${overdue ? ' (overdue)' : ''}`)
       }
       if (task.tags.length > 0) lines.push(`  - Tags: ${task.tags.join(', ')}`)
+      if (board.mode === 'team' || task.assigneeId) {
+        lines.push(`  - Assignee: ${task.assigneeId ? shortName(task.assigneeId) : 'Unassigned'}`)
+      }
       if (task.description.trim()) {
         lines.push('', ...quoteBlock(task.description, '  '))
       }

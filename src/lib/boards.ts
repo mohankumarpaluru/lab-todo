@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto'
 import {
   DEFAULT_COLUMNS,
   addColumnInBoard,
+  applyBoardSettingsTransition,
   clearScheduleInBoard,
   createTaskInBoard,
   deleteColumnInBoard,
@@ -9,6 +11,7 @@ import {
   moveColumnInBoard,
   moveTaskInBoard,
   renameColumnInBoard,
+  resolveBoardMode,
   scheduleTaskInBoard,
   setCompletedInBoard,
   summarizeBoard,
@@ -19,6 +22,8 @@ import { boardToJson, boardToMarkdown, boardExportFilename } from '@/lib/workspa
 import type {
   BoardAccess,
   BoardAccent,
+  BoardMember,
+  BoardMode,
   BoardShare,
   BoardSizeWarning,
   BoardSummary,
@@ -63,6 +68,7 @@ export interface BoardPayload {
   sha: string
   access: BoardAccess
   sizeWarning: BoardSizeWarning | null
+  membersHash: string
 }
 
 export interface BoardListPayload {
@@ -91,18 +97,20 @@ function toBoardFile(board: BoardWithTasks): BoardFile {
     updatedAt: board.updatedAt,
     updatedBy: board.updatedBy,
     accent: board.accent ?? 'terracotta',
+    mode: resolveBoardMode(board),
     shares: board.shares.map((share) => ({ ...share })),
     columns: board.columns,
     tasks: board.tasks,
   }
 }
 
-function toIndexEntry(board: Pick<BoardFile, 'id' | 'title' | 'ownerId' | 'accent' | 'createdAt' | 'updatedAt' | 'updatedBy' | 'shares'>): BoardIndexEntry {
+function toIndexEntry(board: Pick<BoardFile, 'id' | 'title' | 'ownerId' | 'accent' | 'mode' | 'createdAt' | 'updatedAt' | 'updatedBy' | 'shares'>): BoardIndexEntry {
   return {
     id: board.id,
     title: board.title,
     ownerId: board.ownerId,
     accent: board.accent ?? 'terracotta',
+    mode: resolveBoardMode(board),
     createdAt: board.createdAt,
     updatedAt: board.updatedAt,
     updatedBy: board.updatedBy,
@@ -116,10 +124,81 @@ function sizeWarningFor(sizeBytes: number): BoardSizeWarning | null {
     : null
 }
 
-function payloadFor(record: LoadedBoardFile, access: BoardAccess): BoardPayload {
+function buildBoardMembers(
+  board: Pick<BoardFile, 'ownerId' | 'shares' | 'tasks'>,
+  users: StoredUser[],
+): { members: BoardMember[]; knownAssignees: BoardMember[]; membersHash: string } {
+  const byId = new Map(users.map((candidate) => [candidate.id, candidate]))
+  const members: BoardMember[] = []
+  const memberIds = new Set<string>()
+
+  const owner = byId.get(board.ownerId)
+  members.push({
+    id: board.ownerId,
+    username: owner?.username ?? 'owner',
+    displayName: owner?.displayName ?? 'Board owner',
+    role: 'owner',
+    status: owner?.status ?? 'active',
+    assignable: (owner?.status ?? 'active') === 'active',
+    ...(owner?.status === 'disabled' ? { label: 'Disabled' as const } : null),
+  })
+  memberIds.add(board.ownerId)
+
+  for (const share of board.shares) {
+    const member = byId.get(share.userId)
+    const status = member?.status ?? 'active'
+    const label = status === 'disabled' ? 'Disabled' : share.role === 'viewer' ? 'Viewer' : undefined
+    members.push({
+      id: share.userId,
+      username: member?.username ?? 'unknown',
+      displayName: member?.displayName ?? 'Unknown user',
+      role: share.role,
+      status,
+      assignable: share.role === 'editor' && status === 'active',
+      ...(label ? { label } : null),
+    })
+    memberIds.add(share.userId)
+  }
+
+  const knownAssignees: BoardMember[] = []
+  const seenHistorical = new Set<string>()
+  for (const task of board.tasks) {
+    const id = task.assigneeId
+    if (!id || memberIds.has(id) || seenHistorical.has(id)) continue
+    seenHistorical.add(id)
+    const user = byId.get(id)
+    const status = user?.status ?? 'active'
+    knownAssignees.push({
+      id,
+      username: user?.username ?? 'former',
+      displayName: user?.displayName ?? 'Former member',
+      role: 'former',
+      status,
+      assignable: false,
+      label: status === 'disabled' ? 'Disabled' : 'Former member',
+    })
+  }
+
+  const membersHash = createHash('sha256')
+    .update(JSON.stringify({ members, knownAssignees }))
+    .digest('hex')
+    .slice(0, 12)
+
+  return { members, knownAssignees, membersHash }
+}
+
+function payloadFor(record: LoadedBoardFile, access: BoardAccess, users: StoredUser[] = []): BoardPayload {
   const sizeWarning = sizeWarningFor(record.sizeBytes)
-  const board: BoardWithTasks = { ...stripBoard(record.board), access, sizeWarning }
-  return { board, sha: record.sha, access, sizeWarning }
+  const { members, knownAssignees, membersHash } = buildBoardMembers(record.board, users)
+  const board: BoardWithTasks = {
+    ...stripBoard(record.board),
+    mode: resolveBoardMode(record.board),
+    access,
+    sizeWarning,
+    members,
+    knownAssignees,
+  }
+  return { board, sha: record.sha, access, sizeWarning, membersHash }
 }
 
 interface AccessibleBoard {
@@ -136,8 +215,8 @@ async function loadAccessibleBoard(user: StoredUser, boardId: string): Promise<A
   return { record, access }
 }
 
-function conflictError(record: LoadedBoardFile, access: BoardAccess): HttpError {
-  const payload = payloadFor(record, access)
+function conflictError(record: LoadedBoardFile, access: BoardAccess, users: StoredUser[] = []): HttpError {
+  const payload = payloadFor(record, access, users)
   return new HttpError(409, BOARD_CONFLICT_MESSAGE, {
     code: 'conflict',
     details: { board: payload.board, sha: payload.sha },
@@ -146,10 +225,11 @@ function conflictError(record: LoadedBoardFile, access: BoardAccess): HttpError 
 
 /** Builds a 409 that carries the latest accessible board state and its sha. */
 async function latestConflict(user: StoredUser, boardId: string, known?: AccessibleBoard): Promise<HttpError> {
-  if (known) return conflictError(known.record, known.access)
+  const { users } = await loadUsersFile()
+  if (known) return conflictError(known.record, known.access, users)
   const record = await readBoardFile(boardId)
   const access = record ? boardAccessFor(user, record.board) : null
-  if (record && access) return conflictError(record, access)
+  if (record && access) return conflictError(record, access, users)
   return new HttpError(409, BOARD_CONFLICT_MESSAGE, { code: 'conflict' })
 }
 
@@ -182,7 +262,8 @@ export async function listBoardsForUser(user: StoredUser): Promise<BoardListPayl
 
 export async function getBoardForUser(user: StoredUser, boardId: string): Promise<BoardPayload> {
   const { record, access } = await loadAccessibleBoard(user, boardId)
-  return payloadFor(record, access)
+  const { users } = await loadUsersFile()
+  return payloadFor(record, access, users)
 }
 
 // -------------------------------------------------------------------- writes
@@ -190,6 +271,7 @@ export async function getBoardForUser(user: StoredUser, boardId: string): Promis
 export interface CreateBoardParams {
   title: string
   accent?: BoardAccent
+  mode?: BoardMode
 }
 
 export async function createBoardForUser(user: StoredUser, input: CreateBoardParams): Promise<BoardPayload> {
@@ -212,6 +294,7 @@ export async function createBoardForUser(user: StoredUser, input: CreateBoardPar
       updatedAt: now,
       updatedBy: user.id,
       accent: input.accent ?? 'terracotta',
+      mode: input.mode ?? 'individual',
       shares: [],
       columns: DEFAULT_COLUMNS.map((column) => ({ id: newId('col'), title: column.title, isDone: column.isDone })),
       tasks: [],
@@ -243,13 +326,14 @@ export async function createBoardForUser(user: StoredUser, input: CreateBoardPar
     throw error
   }
 
-  return payloadFor(recordFromWritten(createdFile, written), 'owner')
+  return payloadFor(recordFromWritten(createdFile, written), 'owner', [user])
 }
 
 export interface UpdateBoardParams {
   expectedSha: string
   title?: string
   accent?: BoardAccent
+  mode?: BoardMode
   shares?: Array<{ userId: string; role: 'editor' | 'viewer' }>
 }
 
@@ -262,8 +346,13 @@ export async function updateBoardForUser(
   if (!canManageBoard(user, record.board)) throw new HttpError(403, OWNER_ONLY_MESSAGE)
   if (record.sha !== input.expectedSha) throw await latestConflict(user, boardId, { record, access })
 
+  const { users } = await loadUsersFile()
+  const prevMode = resolveBoardMode(record.board)
+  const nextMode = input.mode ?? prevMode
+
   const next: BoardFile = {
     ...record.board,
+    mode: nextMode,
     shares: record.board.shares.map((share) => ({ ...share })),
     columns: [...record.board.columns],
     tasks: [...record.board.tasks],
@@ -278,14 +367,18 @@ export async function updateBoardForUser(
   if (input.accent !== undefined) next.accent = input.accent
 
   if (input.shares !== undefined) {
-    const { users } = await loadUsersFile()
     const known = new Map(users.map((candidate) => [candidate.id, candidate]))
+    const existingShareIds = new Set(record.board.shares.map((share) => share.userId))
     const seen = new Set<string>()
     const shares: BoardShare[] = []
     for (const share of input.shares) {
-      if (!known.has(share.userId)) throw new HttpError(422, 'That user no longer exists.')
+      const targetUser = known.get(share.userId)
+      if (!targetUser) throw new HttpError(422, 'That user no longer exists.')
       if (share.userId === record.board.ownerId) {
         throw new HttpError(422, 'The board owner already has full access.')
+      }
+      if (!existingShareIds.has(share.userId) && targetUser.status !== 'active') {
+        throw new HttpError(422, 'That account is disabled and can’t be added to a board.')
       }
       if (seen.has(share.userId)) continue
       seen.add(share.userId)
@@ -294,12 +387,16 @@ export async function updateBoardForUser(
     next.shares = shares
   }
 
-  next.updatedAt = nowIso()
+  const now = nowIso()
+  // Deterministic ordering: cleanup removed/downgraded open tasks FIRST (regardless of mode),
+  // then backfill missing assignees with ownerId on individual -> team transition.
+  next.tasks = applyBoardSettingsTransition(record.board, nextMode, next.shares, user.id, now)
+  next.updatedAt = now
   next.updatedBy = user.id
 
   let written: StoredFile
   try {
-    // Strict optimistic concurrency: GitHub receives the sha the client loaded.
+    // Strict optimistic concurrency: storage receives the sha the client loaded.
     written = await writeBoardFile(next, input.expectedSha, `Update board ${boardId}`)
   } catch (error) {
     if (error instanceof FileConflictError) throw await latestConflict(user, boardId)
@@ -315,7 +412,7 @@ export async function updateBoardForUser(
     }
   })
 
-  return payloadFor(recordFromWritten(next, written), access)
+  return payloadFor(recordFromWritten(next, written), access, users)
 }
 
 export async function deleteBoardForUser(user: StoredUser, boardId: string, expectedSha: string): Promise<void> {
@@ -362,12 +459,45 @@ export async function applyBoardMutation(
   if (record.sha !== input.expectedSha) throw await latestConflict(user, boardId, { record, access })
 
   const current = stripBoard(record.board)
+  const mode = resolveBoardMode(current)
+  let usersForPayload: StoredUser[] | undefined
+
+  // Explicit mode/assignee validation rules (no unnecessary users.json read on unrelated ops).
+  if (input.op.type === 'task.update' && input.op.patch.assigneeId !== undefined && mode === 'individual') {
+    throw new HttpError(422, 'Task assignment is only available on Team boards.')
+  }
+
+  const requestedAssigneeId =
+    input.op.type === 'task.create' && mode === 'team' && current.shares.length > 0
+      ? input.op.assigneeId ?? null
+      : input.op.type === 'task.update' && input.op.patch.assigneeId !== undefined
+        ? input.op.patch.assigneeId
+        : undefined
+
+  if (requestedAssigneeId) {
+    const { users } = await loadUsersFile()
+    usersForPayload = users
+    const targetUser = users.find((candidate) => candidate.id === requestedAssigneeId)
+    if (!targetUser || targetUser.status !== 'active') {
+      throw new HttpError(422, 'Only active board members can be assigned tasks.')
+    }
+    const isOwner = targetUser.id === current.ownerId
+    const isEditor = current.shares.some((share) => share.userId === targetUser.id && share.role === 'editor')
+    if (!isOwner && !isEditor) {
+      throw new HttpError(422, 'Only the board owner or active editors can be assigned tasks.')
+    }
+  }
+
   const now = nowIso()
   const { board: next, task } = applyOp(current, input.op, user.id, now)
 
+  if (!usersForPayload) {
+    usersForPayload = (await loadUsersFile()).users
+  }
+
   // No-op edits (e.g. saving an unchanged field) do not consume a write.
   if (next === current) {
-    const payload = payloadFor(record, access)
+    const payload = payloadFor(record, access, usersForPayload)
     return task ? { ...payload, task } : payload
   }
 
@@ -382,7 +512,7 @@ export async function applyBoardMutation(
     throw error
   }
 
-  const payload = payloadFor(recordFromWritten(nextFile, written), access)
+  const payload = payloadFor(recordFromWritten(nextFile, written), access, usersForPayload)
   return task ? { ...payload, task } : payload
 }
 
@@ -412,6 +542,7 @@ function applyOp(
           priority: op.priority,
           tags: op.tags,
           dueDate: op.dueDate,
+          assigneeId: resolveBoardMode(current) === 'team' ? op.assigneeId : current.ownerId,
         },
         actorId,
         now,
@@ -506,9 +637,19 @@ function compareTodayTasks(a: TodayTask, b: TodayTask): number {
   return a.title.localeCompare(b.title)
 }
 
+function isTaskVisibleInPersonalViews(board: BoardWithTasks, userId: string, task: Task): boolean {
+  if (resolveBoardMode(board) === 'team') {
+    return task.assigneeId === userId
+  }
+  return board.ownerId === userId
+}
+
 /**
  * Aggregates one day across every board the member can open. Boards without
  * access are skipped before their file is read, so nothing leaks.
+ * - Individual boards contribute tasks/focus only to their owner.
+ * - Team boards contribute only tasks explicitly assigned to the signed-in user.
+ * - `searchable` keeps open tasks across all accessible boards for Cmd+K search.
  */
 export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}): Promise<TodayPayload> {
   const day = query.day ?? new Date().toISOString().slice(0, 10)
@@ -518,6 +659,7 @@ export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}):
   const boards: TodayBoard[] = []
   const tasks: TodayTask[] = []
   const attachable: TodayTask[] = []
+  const searchable: TodayTask[] = []
   const completedToday: TodayTask[] = []
   const focusEntries: Array<{ task: TodayFocusEntry; updatedAt: string }> = []
   let focusSeconds = 0
@@ -535,6 +677,7 @@ export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}):
       id: board.id,
       name: board.title,
       accent: board.accent ?? 'terracotta',
+      mode: resolveBoardMode(board),
       role,
       sha: record.sha,
       editable: role !== 'viewer',
@@ -542,6 +685,11 @@ export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}):
 
     for (const task of board.tasks) {
       const view = toTodayTask(board, role, task)
+      if (!task.completed) {
+        searchable.push(view)
+      }
+      if (!isTaskVisibleInPersonalViews(board, user.id, task)) continue
+
       if (!task.completed) {
         const overdue = task.dueDate !== null && task.dueDate < day
         const dueToday = task.dueDate === day
@@ -578,10 +726,12 @@ export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}):
   boards.sort((a, b) => a.name.localeCompare(b.name))
   tasks.sort(compareTodayTasks)
   completedToday.sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
-  attachable.sort((a, b) => {
+  const sortAttachable = (a: TodayTask, b: TodayTask) => {
     const starred = Number(Boolean(b.isTodayFocus)) - Number(Boolean(a.isTodayFocus))
     return starred || compareTodayTasks(a, b)
-  })
+  }
+  attachable.sort(sortAttachable)
+  searchable.sort(sortAttachable)
   focusEntries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
   return {
@@ -589,6 +739,7 @@ export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}):
     boards,
     tasks,
     attachable: attachable.slice(0, ATTACHABLE_LIMIT),
+    searchable: searchable.slice(0, ATTACHABLE_LIMIT),
     completedToday,
     focus: {
       seconds: focusSeconds,

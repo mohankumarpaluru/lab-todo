@@ -14,6 +14,7 @@ import { ChevronDown, Play, Star, Trash2, X } from 'lucide-react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { checklistProgress, toggleChecklistItem } from '@/lib/workspace/checklist'
 import { formatDateTime, formatDueDate, formatDuration } from '@/lib/workspace/dates'
+import { formatAssigneeOptionLabel, getAssignableMembers, isTeamMode, resolveAssigneeDisplay } from '@/lib/workspace/members'
 import { PRIORITIES, PRIORITY_LABEL, type Priority, type Task, type TaskPatch } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { useFocus } from './focus/focus-provider'
@@ -88,6 +89,7 @@ export function TaskPanel() {
     activeTask,
     board,
     permissions,
+    session,
     users,
     updateTask,
     moveTask,
@@ -331,6 +333,13 @@ export function TaskPanel() {
 
   const nameOf = (id: string) => users.find((user) => user.id === id)?.displayName ?? 'Unknown user'
   const column = board && task ? board.columns.find((candidate) => candidate.id === task.columnId) : undefined
+  const team = isTeamMode(board)
+  const assignableMembers = team && board ? getAssignableMembers(board, users) : []
+  const currentAssignee = team && board && task ? resolveAssigneeDisplay(task, board, users) : null
+  const historicalAssignee =
+    currentAssignee && !assignableMembers.some((member) => member.id === currentAssignee.id)
+      ? currentAssignee
+      : null
 
   return (
     <AnimatePresence>
@@ -515,6 +524,57 @@ export function TaskPanel() {
                     <PriorityMark priority={task.priority} />
                   )}
                 </MetaRow>
+
+                {team ? (
+                  <MetaRow label="Assignee">
+                    {canEdit ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="relative min-w-0">
+                          <select
+                            aria-label="Assignee"
+                            value={task.assigneeId ?? ''}
+                            onChange={(event) => {
+                              const nextId = event.target.value || null
+                              void updateTask(board.id, task.id, { assigneeId: nextId })
+                            }}
+                            className="field h-7 min-w-[152px] appearance-none py-0 pl-2 pr-7 text-ui"
+                          >
+                            <option value="">Unassigned</option>
+                            {historicalAssignee ? (
+                              <option value={historicalAssignee.id} disabled>
+                                {formatAssigneeOptionLabel(historicalAssignee)}
+                              </option>
+                            ) : null}
+                            {assignableMembers.map((member) => (
+                              <option key={member.id} value={member.id}>
+                                {member.displayName}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        {session &&
+                        task.assigneeId !== session.id &&
+                        assignableMembers.some((member) => member.id === session.id) ? (
+                          <button
+                            type="button"
+                            onClick={() => void updateTask(board.id, task.id, { assigneeId: session.id })}
+                            className="inline-flex h-7 shrink-0 items-center rounded-card border border-line bg-surface px-2 font-mono text-[11px] font-medium text-muted transition-colors hover:border-accent/60 hover:text-ink"
+                          >
+                            Assign to me
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <span className="text-ui text-ink">
+                        {currentAssignee ? formatAssigneeOptionLabel(currentAssignee) : 'Unassigned'}
+                      </span>
+                    )}
+                  </MetaRow>
+                ) : null}
 
                 <MetaRow label="Due date">
                   {canEdit ? (

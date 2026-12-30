@@ -1,4 +1,5 @@
 import { addDays, toISODate } from './dates'
+import { UNASSIGNED_FILTER_ID } from './members'
 import type { BoardWithTasks, Priority, Task } from './types'
 
 export type DueFilter = 'any' | 'overdue' | 'week' | 'none'
@@ -8,6 +9,7 @@ export interface FilterState {
   columnIds: string[]
   priorities: Priority[]
   tags: string[]
+  assigneeIds: string[]
   due: DueFilter
   completion: CompletionFilter
 }
@@ -16,6 +18,7 @@ export const EMPTY_FILTERS: FilterState = {
   columnIds: [],
   priorities: [],
   tags: [],
+  assigneeIds: [],
   due: 'any',
   completion: 'all',
 }
@@ -25,6 +28,7 @@ export function countActiveFilters(filters: FilterState): number {
     filters.columnIds.length +
     filters.priorities.length +
     filters.tags.length +
+    filters.assigneeIds.length +
     (filters.due !== 'any' ? 1 : 0) +
     (filters.completion !== 'all' ? 1 : 0)
   )
@@ -38,6 +42,10 @@ export function taskMatchesFilters(task: Task, filters: FilterState, now: Date =
   if (filters.columnIds.length > 0 && !filters.columnIds.includes(task.columnId)) return false
   if (filters.priorities.length > 0 && !filters.priorities.includes(task.priority)) return false
   if (filters.tags.length > 0 && !filters.tags.some((tag) => task.tags.includes(tag))) return false
+  if (filters.assigneeIds.length > 0) {
+    const key = task.assigneeId ?? UNASSIGNED_FILTER_ID
+    if (!filters.assigneeIds.includes(key)) return false
+  }
   if (filters.completion === 'open' && task.completed) return false
   if (filters.completion === 'done' && !task.completed) return false
 
@@ -87,7 +95,7 @@ export function completionFilterLabel(value: CompletionFilter): string {
   return 'All'
 }
 
-export type SortKey = 'manual' | 'title' | 'status' | 'priority' | 'tags' | 'due'
+export type SortKey = 'manual' | 'title' | 'status' | 'priority' | 'assignee' | 'tags' | 'due'
 export type SortDir = 'asc' | 'desc'
 
 export interface SortState {
@@ -97,7 +105,12 @@ export interface SortState {
 
 const PRIORITY_RANK: Record<Priority, number> = { low: 0, medium: 1, high: 2 }
 
-export function sortListTasks(tasks: Task[], board: BoardWithTasks, sort: SortState): Task[] {
+export function sortListTasks(
+  tasks: Task[],
+  board: BoardWithTasks,
+  sort: SortState,
+  assigneeNameOf?: (assigneeId: string | null | undefined) => string,
+): Task[] {
   const columnIndex = new Map(board.columns.map((column, index) => [column.id, index]))
   const sign = sort.dir === 'asc' ? 1 : -1
   const list = [...tasks]
@@ -118,6 +131,11 @@ export function sortListTasks(tasks: Task[], board: BoardWithTasks, sort: SortSt
       }
       case 'priority':
         return sign * (PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]) || a.title.localeCompare(b.title)
+      case 'assignee': {
+        const left = a.assigneeId ? (assigneeNameOf?.(a.assigneeId) ?? a.assigneeId) : '\uffff'
+        const right = b.assigneeId ? (assigneeNameOf?.(b.assigneeId) ?? b.assigneeId) : '\uffff'
+        return sign * left.localeCompare(right) || a.title.localeCompare(b.title)
+      }
       case 'tags': {
         const left = a.tags[0] ?? '\uffff'
         const right = b.tags[0] ?? '\uffff'

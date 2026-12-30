@@ -2,11 +2,12 @@
 
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { motion } from 'motion/react'
-import { FileJson, FileText, MoreHorizontal, Pencil, Plus, Timer, Trash2, UserPlus } from 'lucide-react'
+import { FileJson, FileText, MoreHorizontal, Pencil, Plus, Timer, Trash2, UserPlus, Users } from 'lucide-react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { formatDuration, formatRelative } from '@/lib/workspace/dates'
 import { WorkspaceError } from '@/lib/workspace/errors'
 import { saveExportFile } from '@/lib/workspace/export'
+import { isTeamMode, memberCountForBoard } from '@/lib/workspace/members'
 import { BOARD_ACCESS_LABEL } from '@/lib/workspace/permissions'
 import { getRepository } from '@/lib/workspace/repository-instance'
 import type { BoardSummary } from '@/lib/workspace/types'
@@ -55,6 +56,8 @@ function BoardTile({
   const percent = board.totalCount > 0 ? Math.round((board.doneCount / board.totalCount) * 100) : 0
   const accent = resolveAccent(board.accent)
   const focusSeconds = board.focusSeconds ?? 0
+  const team = isTeamMode(board)
+  const memberCount = memberCountForBoard(board)
 
   function handlePointerMove(event: ReactPointerEvent<HTMLLIElement>) {
     if (event.pointerType !== 'mouse') return
@@ -80,7 +83,7 @@ function BoardTile({
   const entries = [
     ...(canManage
       ? [
-          { id: 'rename', label: 'Rename', icon: Pencil, onSelect: onRename },
+          { id: 'rename', label: 'Board settings', icon: Pencil, onSelect: onRename },
           { id: 'share', label: 'Share', icon: UserPlus, onSelect: onShare },
           { type: 'separator' as const, id: 'sep-1' },
         ]
@@ -126,10 +129,35 @@ function BoardTile({
         </span>
 
         <span className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5">
-          <span className="inline-flex h-5 items-center rounded-[5px] border border-line bg-recessed px-1.5 font-mono text-[11px] font-medium text-muted">
-            {accessLabel}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-5 items-center rounded-[5px] border border-line bg-recessed px-1.5 font-mono text-[11px] font-medium text-muted">
+              {accessLabel}
+            </span>
+            {team ? (
+              <span
+                data-board-mode-badge="team"
+                className="inline-flex h-5 items-center rounded-[5px] border border-line bg-surface px-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted"
+              >
+                Team
+              </span>
+            ) : null}
           </span>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-muted">
+            {team || memberCount > 1 ? (
+              <>
+                <span
+                  data-board-member-count={memberCount}
+                  className="inline-flex items-center gap-1"
+                  title={`${memberCount} ${memberCount === 1 ? 'member' : 'members'}`}
+                >
+                  <Users className="size-3 text-dim" aria-hidden="true" />
+                  {memberCount}
+                </span>
+                <span aria-hidden="true" className="text-dim">
+                  ·
+                </span>
+              </>
+            ) : null}
             <span>{board.openCount} open</span>
             <span aria-hidden="true" className="text-dim">
               ·
@@ -271,8 +299,8 @@ export function Dashboard() {
         open={newOpen}
         mode="create"
         onClose={() => setNewOpen(false)}
-        onSubmit={async (title, accent) => {
-          const id = await createBoard(title, accent)
+        onSubmit={async (title, accent, boardMode) => {
+          const id = await createBoard(title, accent, boardMode)
           navigate({ name: 'board', boardId: id })
         }}
       />
@@ -282,16 +310,23 @@ export function Dashboard() {
         mode="rename"
         initialTitle={renameTarget?.title ?? ''}
         initialAccent={renameTarget?.accent}
+        initialBoardMode={renameTarget?.mode ?? 'individual'}
         onClose={() => setRenameId(null)}
-        onSubmit={async (title, accent) => {
-          if (renameTarget) await renameBoard(renameTarget.id, title, accent)
+        onSubmit={async (title, accent, boardMode) => {
+          if (renameTarget) await renameBoard(renameTarget.id, title, accent, boardMode)
         }}
       />
 
       <ShareModal
         board={
           shareTarget
-            ? { id: shareTarget.id, title: shareTarget.title, ownerId: shareTarget.ownerId, shares: shareTarget.shares }
+            ? {
+                id: shareTarget.id,
+                title: shareTarget.title,
+                ownerId: shareTarget.ownerId,
+                shares: shareTarget.shares,
+                mode: shareTarget.mode,
+              }
             : null
         }
         onClose={() => setShareId(null)}

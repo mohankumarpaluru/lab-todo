@@ -7,19 +7,29 @@ import { resolveAccent } from '@/lib/workspace/accents'
 import { formatDueDate } from '@/lib/workspace/dates'
 import { filterTasks, sortListTasks, type SortKey, type SortState } from '@/lib/workspace/filters'
 import { getListNeighborTaskId } from '@/lib/workspace/kanban-nav'
+import { formatAssigneeOptionLabel, isTeamMode, resolveAssigneeDisplay } from '@/lib/workspace/members'
 import type { BoardWithTasks, Task } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { useFocus } from './focus/focus-provider'
 import { FocusBadges, TaskTitle } from './task-card'
-import { ChecklistBadge, PriorityMark, TagPill } from './ui/bits'
+import { ChecklistBadge, Initials, PriorityMark, TagPill } from './ui/bits'
 import { TaskCheckbox } from './ui/checkbox'
 import { Menu } from './ui/floating'
 import { useWorkspace } from './workspace-provider'
 
-const SORT_COLUMNS: Array<{ key: Exclude<SortKey, 'manual'>; label: string }> = [
+const BASE_SORT_COLUMNS: Array<{ key: Exclude<SortKey, 'manual'>; label: string }> = [
   { key: 'title', label: 'Title' },
   { key: 'status', label: 'Status' },
   { key: 'priority', label: 'Priority' },
+  { key: 'tags', label: 'Tags' },
+  { key: 'due', label: 'Due date' },
+]
+
+const TEAM_SORT_COLUMNS: Array<{ key: Exclude<SortKey, 'manual'>; label: string }> = [
+  { key: 'title', label: 'Title' },
+  { key: 'status', label: 'Status' },
+  { key: 'priority', label: 'Priority' },
+  { key: 'assignee', label: 'Assignee' },
   { key: 'tags', label: 'Tags' },
   { key: 'due', label: 'Due date' },
 ]
@@ -29,6 +39,7 @@ const SORT_LABELS: Record<SortKey, string> = {
   title: 'Title',
   status: 'Status',
   priority: 'Priority',
+  assignee: 'Assignee',
   tags: 'Tags',
   due: 'Due date',
 }
@@ -45,6 +56,7 @@ interface ListViewProps {
 
 export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
   const {
+    users,
     filters,
     openTask,
     activeTaskId,
@@ -60,7 +72,15 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
   const focus = useFocus()
   const [sort, setSort] = useState<SortState>({ key: 'manual', dir: 'asc' })
 
-  const sorted = sortListTasks(filterTasks(board.tasks, filters), board, sort)
+  const team = isTeamMode(board)
+  const sortColumns = team ? TEAM_SORT_COLUMNS : BASE_SORT_COLUMNS
+  const assigneeOf = (task: Task) => (team ? resolveAssigneeDisplay(task, board, users) : null)
+  const sorted = sortListTasks(
+    filterTasks(board.tasks, filters),
+    board,
+    sort,
+    team ? (id) => (id ? resolveAssigneeDisplay({ assigneeId: id }, board, users)?.displayName ?? id : '') : undefined,
+  )
   const columnTitle = (columnId: string) => board.columns.find((column) => column.id === columnId)?.title ?? '—'
 
   useEffect(() => {
@@ -175,7 +195,7 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
   }
 
   const sortMenuEntries = [
-    ...(['manual', 'title', 'status', 'priority', 'tags', 'due'] as SortKey[]).map((key) => ({
+    ...(['manual', 'title', 'status', 'priority', ...(team ? ['assignee'] : []), 'tags', 'due'] as SortKey[]).map((key) => ({
       id: key,
       label: SORT_LABELS[key],
       checked: sort.key === key,
@@ -219,10 +239,11 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
         <colgroup>
           <col className="w-[44px]" />
           <col />
-          <col className="w-[128px]" />
+          <col className="w-[120px]" />
+          <col className="w-[98px]" />
+          {team ? <col className="w-[152px]" /> : null}
+          <col className="w-[156px]" />
           <col className="w-[104px]" />
-          <col className="w-[168px]" />
-          <col className="w-[108px]" />
           <col className="w-[82px]" />
         </colgroup>
         <thead className="sticky top-0 z-10 bg-canvas/95 backdrop-blur-sm">
@@ -230,7 +251,7 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
             <th scope="col" className="py-2.5 pl-2 text-left">
               <span className="sr-only">Completed</span>
             </th>
-            {SORT_COLUMNS.map((column) => {
+            {sortColumns.map((column) => {
               const active = sort.key === column.key
               return (
                 <th
@@ -243,7 +264,7 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
                     type="button"
                     onClick={() => toggleSort(column.key)}
                     className={cn(
-                      'group/sort inline-flex h-7 items-center gap-1 rounded-[4px] font-mono text-[10px] uppercase tracking-[0.14em] transition-colors duration-[120ms]',
+                      'group/sort inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-[4px] font-mono text-[10px] uppercase tracking-[0.14em] transition-colors duration-[120ms]',
                       active ? 'text-ink' : 'text-dim hover:text-ink',
                     )}
                   >
@@ -323,6 +344,25 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
                 <td className="py-2 pr-3 align-middle">
                   <PriorityMark priority={task.priority} />
                 </td>
+                {team ? (
+                  <td className="py-2 pr-3 align-middle">
+                    {(() => {
+                      const assignee = assigneeOf(task)
+                      if (!assignee) {
+                        return <span className="font-mono text-[11px] text-dim">—</span>
+                      }
+                      return (
+                        <span
+                          className="inline-flex max-w-[140px] items-center gap-1.5 text-meta text-muted"
+                          title={formatAssigneeOptionLabel(assignee)}
+                        >
+                          <Initials name={assignee.displayName} className="size-5 text-[9px]" />
+                          <span className="truncate">{formatAssigneeOptionLabel(assignee)}</span>
+                        </span>
+                      )
+                    })()}
+                  </td>
+                ) : null}
                 <td className="py-2 pr-3 align-middle">
                   {task.tags.length > 0 ? (
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -378,7 +418,7 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
           })}
           {canEdit ? (
             <tr className="bg-surface">
-              <td colSpan={7} className="py-2 pl-2">
+              <td colSpan={team ? 8 : 7} className="py-2 pl-2">
                 <button
                   type="button"
                   onClick={onAddTask}
@@ -423,6 +463,19 @@ export function ListView({ board, canEdit, onAddTask }: ListViewProps) {
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   <span className="font-mono text-[11px] text-muted">{columnTitle(task.columnId)}</span>
                   <PriorityMark priority={task.priority} />
+                  {(() => {
+                    const assignee = assigneeOf(task)
+                    if (!assignee) return null
+                    return (
+                      <span
+                        className="inline-flex items-center gap-1 text-meta text-muted"
+                        title={formatAssigneeOptionLabel(assignee)}
+                      >
+                        <Initials name={assignee.displayName} className="size-4 text-[8px]" />
+                        <span className="max-w-[110px] truncate">{assignee.displayName}</span>
+                      </span>
+                    )
+                  })()}
                   {dueCell(task)}
                   <ChecklistBadge description={task.description} />
                   <FocusBadges task={task} />

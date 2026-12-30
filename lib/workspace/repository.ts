@@ -1,6 +1,6 @@
 import type {
-  Board,
   BoardAccent,
+  BoardMode,
   BoardShare,
   BoardSummary,
   BoardWithTasks,
@@ -57,10 +57,11 @@ export interface WorkspaceRepository {
   listBoards(): Promise<BoardSummary[]>
   getBoard(boardId: string): Promise<BoardWithTasks>
   exportBoard(boardId: string, format: 'json' | 'markdown'): Promise<BoardExportPayload>
-  createBoard(title: string, accent?: BoardAccent): Promise<BoardWithTasks>
-  renameBoard(boardId: string, title: string, accent?: BoardAccent): Promise<Board>
+  createBoard(title: string, accent?: BoardAccent, mode?: BoardMode): Promise<BoardWithTasks>
+  renameBoard(boardId: string, title: string, accent?: BoardAccent, mode?: BoardMode): Promise<BoardWithTasks>
+  setBoardMode(boardId: string, mode: BoardMode): Promise<BoardWithTasks>
   deleteBoard(boardId: string): Promise<void>
-  setBoardShares(boardId: string, shares: BoardShare[]): Promise<Board>
+  setBoardShares(boardId: string, shares: BoardShare[]): Promise<BoardWithTasks>
 
   // Columns
   addColumn(boardId: string, title: string): Promise<BoardWithTasks>
