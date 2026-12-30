@@ -16,8 +16,15 @@ interface BoardTitleDialogProps {
   initialTitle?: string
   initialAccent?: BoardAccent
   initialBoardMode?: BoardMode
+  initialHideAdminsFromMembers?: boolean
+  adminAssignedTaskCount?: number
   onClose: () => void
-  onSubmit: (title: string, accent: BoardAccent, boardMode: BoardMode) => Promise<void>
+  onSubmit: (
+    title: string,
+    accent: BoardAccent,
+    boardMode: BoardMode,
+    hideAdminsFromMembers?: boolean,
+  ) => Promise<void>
 }
 
 export function BoardTitleDialog({
@@ -26,15 +33,19 @@ export function BoardTitleDialog({
   initialTitle = '',
   initialAccent,
   initialBoardMode = 'individual',
+  initialHideAdminsFromMembers = false,
+  adminAssignedTaskCount = 0,
   onClose,
   onSubmit,
 }: BoardTitleDialogProps) {
   const inputId = useId()
   const accentLabelId = useId()
   const modeLabelId = useId()
+  const hideAdminsId = useId()
   const [title, setTitle] = useState(initialTitle)
   const [accent, setAccent] = useState<BoardAccent>(resolveAccent(initialAccent))
   const [boardMode, setBoardMode] = useState<BoardMode>(initialBoardMode)
+  const [hideAdmins, setHideAdmins] = useState(initialHideAdminsFromMembers)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -43,12 +54,14 @@ export function BoardTitleDialog({
       setTitle(initialTitle)
       setAccent(resolveAccent(initialAccent))
       setBoardMode(initialBoardMode)
+      setHideAdmins(initialHideAdminsFromMembers)
       setError(null)
       setBusy(false)
     }
-  }, [open, initialTitle, initialAccent, initialBoardMode])
+  }, [open, initialTitle, initialAccent, initialBoardMode, initialHideAdminsFromMembers])
 
   const creating = mode === 'create'
+  const enablingHideAdmins = !creating && !initialHideAdminsFromMembers && hideAdmins
   const switchingToTeam = !creating && initialBoardMode === 'individual' && boardMode === 'team'
   const switchingToIndividual = !creating && initialBoardMode === 'team' && boardMode === 'individual'
 
@@ -63,7 +76,7 @@ export function BoardTitleDialog({
     setBusy(true)
     setError(null)
     try {
-      await onSubmit(value, accent, boardMode)
+      await onSubmit(value, accent, boardMode, creating ? undefined : hideAdmins)
       onClose()
     } catch (caught) {
       setError(caught instanceof WorkspaceError ? caught.message : 'That board could not be saved.')
@@ -150,14 +163,55 @@ export function BoardTitleDialog({
           />
           <p className="text-meta text-muted">
             {switchingToTeam
-              ? 'Existing unassigned tasks will be assigned to you.'
+              ? hideAdmins
+                ? 'Existing unassigned tasks stay unassigned while admins are hidden.'
+                : 'Existing unassigned tasks will be assigned to you.'
               : switchingToIndividual
                 ? 'Existing assignments stay saved privately if you switch back later.'
                 : boardMode === 'team'
                   ? 'Enables task assignment for owner and editors. Today shows only tasks assigned to you.'
-                  : 'Personal workflow with optional sharing. Tasks auto-assign to the owner.'}
+                  : hideAdmins
+                    ? 'Personal workflow with admins hidden from non-admin members.'
+                    : 'Personal workflow with optional sharing. Tasks auto-assign to the owner.'}
           </p>
         </div>
+        {!creating ? (
+          <div className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-recessed/50 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor={hideAdminsId} className="text-ui font-medium text-ink">
+                Hide admins from members
+              </label>
+              <button
+                id={hideAdminsId}
+                type="button"
+                role="switch"
+                aria-checked={hideAdmins}
+                disabled={busy}
+                onClick={() => setHideAdmins((value) => !value)}
+                className={cn(
+                  'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 disabled:opacity-50',
+                  hideAdmins ? 'border-accent bg-accent' : 'border-line-strong bg-surface',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-3.5 rounded-full transition-transform duration-150',
+                    hideAdmins ? 'translate-x-[18px] bg-on-accent' : 'translate-x-[2px] bg-muted',
+                  )}
+                />
+              </button>
+            </div>
+            <p className="text-meta text-muted">
+              Hides the owner and any admin from non-admin members across UI, API, and exports. Admins remain non-assignable overseers and are excluded from personal Today views.
+            </p>
+            {enablingHideAdmins && adminAssignedTaskCount > 0 ? (
+              <p role="status" className="text-meta font-medium text-danger">
+                {adminAssignedTaskCount} {adminAssignedTaskCount === 1 ? 'task' : 'tasks'} currently assigned to admins will be unassigned on save.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel

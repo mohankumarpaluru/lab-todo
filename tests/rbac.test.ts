@@ -322,8 +322,9 @@ describe('role and permission matrix (server-enforced)', () => {
     const reenabled = await updateUser(cookies.ada, { status: 'active' })
     expect(reenabled.status).toBe(200)
 
-    // Signed-in members can read the directory (needed to resolve names when sharing).
-    expect((await usersGET(apiRequest('/users', { cookie: cookies.olive }))).status).toBe(200)
+    // Only admins can read the global user directory (boards deliver scoped member projections).
+    expect((await usersGET(apiRequest('/users', { cookie: cookies.ada }))).status).toBe(200)
+    expect((await usersGET(apiRequest('/users', { cookie: cookies.olive }))).status).toBe(403)
     expect((await usersGET(apiRequest('/users'))).status).toBe(401)
   })
 })

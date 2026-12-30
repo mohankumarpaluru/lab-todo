@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { ChevronDown, LoaderCircle } from 'lucide-react'
-import { getAssignableMembers, isTeamMode } from '@/lib/workspace/members'
+import { getAssignableMembers, shouldShowAssigneePicker } from '@/lib/workspace/members'
 import { parseQuickCapture } from '@/lib/workspace/quick-capture'
 import { PRIORITIES, PRIORITY_LABEL, type Priority, type Task } from '@/lib/workspace/types'
 import { QuickCaptureField } from './quick-capture-field'
@@ -45,19 +45,21 @@ export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = fa
   const columns = columnsOf(boardId)
   const targetBoard =
     activeBoard?.id === boardId ? activeBoard : boards.find((item) => item.id === boardId) ?? null
-  const showAssigneePicker = Boolean(targetBoard && isTeamMode(targetBoard) && targetBoard.shares.length > 0)
+  const showAssigneePicker = shouldShowAssigneePicker(targetBoard)
   const assignableMembers = showAssigneePicker && targetBoard ? getAssignableMembers(targetBoard, users) : []
   const parsed = useMemo(() => parseQuickCapture(title), [title])
 
   useEffect(() => {
     if (!open) return
     const initialBoard = defaultBoardId ?? activeBoard?.id ?? boards[0]?.id ?? ''
+    const initialTarget =
+      activeBoard?.id === initialBoard ? activeBoard : boards.find((item) => item.id === initialBoard) ?? null
     const list = columnsOf(initialBoard)
     setBoardId(initialBoard)
     setColumnId((list.find((column) => !column.isDone) ?? list[0])?.id ?? '')
     setTitle('')
     setPriority('medium')
-    setAssigneeId('')
+    setAssigneeId(initialTarget?.defaultAssigneeId ?? '')
     setError(null)
     setBusy(false)
     // Reset only when the dialog opens.
@@ -66,7 +68,8 @@ export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = fa
 
   function changeBoard(nextId: string) {
     setBoardId(nextId)
-    setAssigneeId('')
+    const nextTarget = activeBoard?.id === nextId ? activeBoard : boards.find((item) => item.id === nextId) ?? null
+    setAssigneeId(nextTarget?.defaultAssigneeId ?? '')
     const list = columnsOf(nextId)
     setColumnId((list.find((column) => !column.isDone) ?? list[0])?.id ?? '')
   }

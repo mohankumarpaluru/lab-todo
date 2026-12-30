@@ -137,7 +137,7 @@ function FilterPanel() {
 
       {team ? (
         <FilterGroup title="Assignee">
-          {session ? (
+          {session && !roster.some((member) => member.id === session.id && member.hidden) ? (
             <TogglePill
               active={filters.assigneeIds.includes(session.id)}
               onClick={() =>
@@ -162,7 +162,7 @@ function FilterPanel() {
             Unassigned
           </TogglePill>
           {roster
-            .filter((member) => member.id !== session?.id && member.assignable)
+            .filter((member) => member.id !== session?.id && member.assignable && !member.hidden)
             .map((member) => (
               <TogglePill
                 key={member.id}

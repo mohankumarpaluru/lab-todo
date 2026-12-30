@@ -97,6 +97,7 @@ export const boardFileSchema = z
     updatedBy: z.string().min(1).max(128),
     accent: boardAccentSchema.default('terracotta'),
     mode: boardModeSchema.optional(),
+    hideAdminsFromMembers: z.boolean().optional(),
     shares: z.array(shareSchema).max(500),
     columns: z.array(columnSchema).min(1).max(50),
     tasks: z.array(taskSchema).max(5000),
@@ -110,6 +111,7 @@ export const boardIndexEntrySchema = z
     ownerId: idSchema,
     accent: boardAccentSchema.default('terracotta'),
     mode: boardModeSchema.optional(),
+    hideAdminsFromMembers: z.boolean().optional(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
     updatedBy: z.string().min(1).max(128),
@@ -228,6 +230,7 @@ export const updateBoardBodySchema = z
     title: boardTitleSchema.optional(),
     accent: boardAccentSchema.optional(),
     mode: boardModeSchema.optional(),
+    hideAdminsFromMembers: z.boolean().optional(),
     shares: z.array(shareSchema).max(500).optional(),
   })
   .strict()
@@ -236,8 +239,9 @@ export const updateBoardBodySchema = z
       value.title !== undefined ||
       value.accent !== undefined ||
       value.mode !== undefined ||
+      value.hideAdminsFromMembers !== undefined ||
       value.shares !== undefined,
-    { message: 'Provide a title, accent, mode, or shares to update.' },
+    { message: 'Provide a title, accent, mode, hideAdminsFromMembers, or shares to update.' },
   )
 
 export const taskPatchInputSchema = z

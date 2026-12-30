@@ -83,6 +83,12 @@ export function didMutationLand(input: {
     if (typeof patchBody.title === 'string' && latestBoard.title !== patchBody.title) return { landed: false }
     if (typeof patchBody.accent === 'string' && latestBoard.accent !== patchBody.accent) return { landed: false }
     if (typeof patchBody.mode === 'string' && resolveBoardMode(latestBoard) !== patchBody.mode) return { landed: false }
+    if (
+      typeof patchBody.hideAdminsFromMembers === 'boolean' &&
+      Boolean(latestBoard.hideAdminsFromMembers) !== patchBody.hideAdminsFromMembers
+    ) {
+      return { landed: false }
+    }
     if (Array.isArray(patchBody.shares)) {
       const target = JSON.stringify(patchBody.shares)
       const actual = JSON.stringify(latestBoard.shares.map((s) => ({ userId: s.userId, role: s.role })))
@@ -100,9 +106,10 @@ export function didMutationLand(input: {
       (t) => !prevIds.has(t.id) && t.title === op.title && t.columnId === op.columnId,
     )
     if (!match) return { landed: false }
+    const canAssign = latestBoard.canAssignTasks ?? latestBoard.shares.length > 0
     if (
       resolveBoardMode(latestBoard) === 'team' &&
-      latestBoard.shares.length > 0 &&
+      canAssign &&
       op.assigneeId !== undefined &&
       (match.assigneeId ?? null) !== (op.assigneeId ?? null)
     ) {
@@ -612,11 +619,13 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
     title: string,
     accent?: BoardAccent,
     mode?: BoardMode,
+    hideAdminsFromMembers?: boolean,
   ): Promise<BoardWithTasks> {
     const patchBody = {
       title,
       ...(accent !== undefined ? { accent } : null),
       ...(mode !== undefined ? { mode } : null),
+      ...(hideAdminsFromMembers !== undefined ? { hideAdminsFromMembers } : null),
     }
     const { board } = await this.sendBoardRequest(
       boardId,
@@ -637,6 +646,18 @@ export class ApiWorkspaceRepository implements WorkspaceRepository {
       `/boards/${encodeURIComponent(boardId)}`,
       'PATCH',
       (expectedSha) => ({ body: { expectedSha, mode } }),
+      { patchBody },
+    )
+    return board
+  }
+
+  async setBoardHideAdmins(boardId: string, hideAdminsFromMembers: boolean): Promise<BoardWithTasks> {
+    const patchBody = { hideAdminsFromMembers }
+    const { board } = await this.sendBoardRequest(
+      boardId,
+      `/boards/${encodeURIComponent(boardId)}`,
+      'PATCH',
+      (expectedSha) => ({ body: { expectedSha, hideAdminsFromMembers } }),
       { patchBody },
     )
     return board

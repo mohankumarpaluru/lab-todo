@@ -100,13 +100,20 @@ function normalizeTitle(value: string, label: string, max: number): string {
   return title
 }
 
-export function summarizeBoard(board: BoardWithTasks): BoardSummary {
+export function summarizeBoard(
+  board: BoardWithTasks,
+  options?: { adminIds?: ReadonlySet<string> },
+): BoardSummary {
   const doneCount = board.tasks.filter((task) => task.completed).length
   let focusSeconds = 0
   let pomodoroCount = 0
+  let adminAssignedTaskCount = 0
   for (const task of board.tasks) {
     focusSeconds += task.timeSpentSeconds ?? 0
     pomodoroCount += task.pomodoroCount ?? 0
+    if (options?.adminIds && task.assigneeId && options.adminIds.has(task.assigneeId)) {
+      adminAssignedTaskCount += 1
+    }
   }
   return {
     id: board.id,
@@ -118,6 +125,11 @@ export function summarizeBoard(board: BoardWithTasks): BoardSummary {
     shares: board.shares.map((share) => ({ ...share })),
     accent: board.accent,
     mode: resolveBoardMode(board),
+    ...(board.hideAdminsFromMembers !== undefined ? { hideAdminsFromMembers: board.hideAdminsFromMembers } : null),
+    ...(board.canAssignTasks !== undefined ? { canAssignTasks: board.canAssignTasks } : null),
+    ...(board.defaultAssigneeId !== undefined ? { defaultAssigneeId: board.defaultAssigneeId } : null),
+    ...(board.members !== undefined ? { members: board.members.map((member) => ({ ...member })) } : null),
+    ...(options?.adminIds ? { adminAssignedTaskCount } : null),
     access: board.access,
     columns: board.columns.map((column) => ({ ...column })),
     totalCount: board.tasks.length,
@@ -247,6 +259,7 @@ export function createTaskInBoard(
   input: CreateTaskInput,
   actorId: string,
   now: string,
+  options?: { activeNonAdminEditorIds?: string[] },
 ): { board: BoardWithTasks; task: Task } {
   const column = board.columns.find((candidate) => candidate.id === input.columnId)
   if (!column) throw new WorkspaceError('That column no longer exists.')
@@ -254,8 +267,21 @@ export function createTaskInBoard(
   const priority: Priority = input.priority && PRIORITY_VALUES.includes(input.priority) ? input.priority : 'medium'
 
   const mode = resolveBoardMode(board)
-  const defaultAssigneeId =
-    mode === 'individual' || board.shares.length === 0 ? board.ownerId : (input.assigneeId ?? null)
+  let defaultAssigneeId: string | null
+  if (board.hideAdminsFromMembers) {
+    if (mode === 'individual') {
+      defaultAssigneeId = null
+    } else if (input.assigneeId !== undefined) {
+      defaultAssigneeId = input.assigneeId
+    } else if (options?.activeNonAdminEditorIds?.length === 1) {
+      defaultAssigneeId = options.activeNonAdminEditorIds[0]
+    } else {
+      defaultAssigneeId = null
+    }
+  } else {
+    defaultAssigneeId =
+      mode === 'individual' || board.shares.length === 0 ? board.ownerId : (input.assigneeId ?? null)
+  }
 
   const tasks = cloneTasks(board.tasks)
   const task: Task = {
@@ -320,21 +346,27 @@ export function updateTaskInBoard(
 }
 
 /**
- * Applies board mode and share transitions deterministically:
+ * Applies board mode, share, and hide-admins transitions deterministically:
  * 1) Always unassign open tasks belonging to removed members or editors downgraded to viewer
  *    (regardless of current mode so stale assignees never leak after team -> individual).
- *    Completed tasks preserve their assigneeId for historical attribution.
- * 2) When switching individual -> team, backfill missing assigneeId with board.ownerId AFTER step 1.
- * 3) When switching team -> individual, preserve remaining assigneeId values non-destructively.
+ *    Completed tasks preserve their assigneeId for historical attribution (unless step 2 applies).
+ * 2) When hideAdminsFromMembers is true, clear assigneeId on ALL tasks (open AND completed)
+ *    assigned to any admin so hidden admins hold zero assignments.
+ * 3) When switching individual -> team with hideAdminsFromMembers off, backfill missing assigneeId
+ *    with board.ownerId AFTER steps 1–2.
+ * 4) When switching team -> individual, preserve remaining non-admin assigneeId values.
  */
 export function applyBoardSettingsTransition(
-  board: { ownerId: string; mode?: BoardMode; shares: BoardShare[]; tasks: Task[] },
+  board: { ownerId: string; mode?: BoardMode; hideAdminsFromMembers?: boolean; shares: BoardShare[]; tasks: Task[] },
   nextMode: BoardMode,
   nextShares: BoardShare[],
   actorId: string,
   now: string,
+  options?: { nextHideAdmins?: boolean; adminIds?: ReadonlySet<string> },
 ): Task[] {
   const prevMode = resolveBoardMode(board)
+  const nextHideAdmins = options?.nextHideAdmins ?? Boolean(board.hideAdminsFromMembers)
+  const adminIds = options?.adminIds
   const prevEditors = new Set(board.shares.filter((share) => share.role === 'editor').map((share) => share.userId))
   const nextEditors = new Set(nextShares.filter((share) => share.role === 'editor').map((share) => share.userId))
   const nextShareIds = new Set(nextShares.map((share) => share.userId))
@@ -346,13 +378,17 @@ export function applyBoardSettingsTransition(
     if (removed || downgraded) strippedOpenAssignees.add(prevShare.userId)
   }
 
-  const shouldBackfillOwner = prevMode === 'individual' && nextMode === 'team'
+  const shouldBackfillOwner = prevMode === 'individual' && nextMode === 'team' && !nextHideAdmins
   const tasks = cloneTasks(board.tasks)
   let changed = false
 
   for (const task of tasks) {
     let taskChanged = false
     if (!task.completed && task.assigneeId && strippedOpenAssignees.has(task.assigneeId)) {
+      task.assigneeId = null
+      taskChanged = true
+    }
+    if (nextHideAdmins && adminIds && task.assigneeId && adminIds.has(task.assigneeId)) {
       task.assigneeId = null
       taskChanged = true
     }

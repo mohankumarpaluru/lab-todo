@@ -58,8 +58,15 @@ export interface WorkspaceRepository {
   getBoard(boardId: string): Promise<BoardWithTasks>
   exportBoard(boardId: string, format: 'json' | 'markdown'): Promise<BoardExportPayload>
   createBoard(title: string, accent?: BoardAccent, mode?: BoardMode): Promise<BoardWithTasks>
-  renameBoard(boardId: string, title: string, accent?: BoardAccent, mode?: BoardMode): Promise<BoardWithTasks>
+  renameBoard(
+    boardId: string,
+    title: string,
+    accent?: BoardAccent,
+    mode?: BoardMode,
+    hideAdminsFromMembers?: boolean,
+  ): Promise<BoardWithTasks>
   setBoardMode(boardId: string, mode: BoardMode): Promise<BoardWithTasks>
+  setBoardHideAdmins(boardId: string, hideAdminsFromMembers: boolean): Promise<BoardWithTasks>
   deleteBoard(boardId: string): Promise<void>
   setBoardShares(boardId: string, shares: BoardShare[]): Promise<BoardWithTasks>
 

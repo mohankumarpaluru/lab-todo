@@ -109,7 +109,8 @@ export async function authenticateCredentials(usernameInput: string, password: s
   return user
 }
 
-export async function listUsers(): Promise<User[]> {
+export async function listUsers(actor: StoredUser): Promise<User[]> {
+  if (!canManageUsers(actor)) throw new HttpError(403, ADMIN_ONLY_MESSAGE)
   const { users } = await loadUsersFile()
   return toPublicUsers(users)
 }
