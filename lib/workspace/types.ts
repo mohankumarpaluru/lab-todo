@@ -6,6 +6,18 @@ export type BoardAccess = 'owner' | 'editor' | 'viewer'
 export type Priority = 'low' | 'medium' | 'high'
 export type BoardViewMode = 'kanban' | 'list'
 export type BoardAccent = 'terracotta' | 'cobalt' | 'sage' | 'ochre' | 'plum' | 'slate'
+export type BoardMode = 'individual' | 'team'
+export type BoardMemberLabel = 'Former member' | 'Viewer' | 'Disabled'
+
+export interface BoardMember {
+  id: string
+  username: string
+  displayName: string
+  role: BoardAccess | 'former'
+  status: UserStatus
+  assignable: boolean
+  label?: BoardMemberLabel
+}
 
 export interface User {
   id: string
@@ -42,6 +54,8 @@ export interface Board {
   updatedBy: string
   shares: BoardShare[]
   accent?: BoardAccent
+  /** Omitted on legacy boards; defaults to 'individual'. */
+  mode?: BoardMode
   /** Effective access for the signed-in member. Set by the API, never stored. */
   access?: BoardAccess
 }
@@ -60,6 +74,8 @@ export interface Task {
   /** Where the task returns to when it is un-ticked. */
   previousColumnId: string | null
   order: number
+  /** Assigned board member ID (optional/null for unassigned or legacy tasks). */
+  assigneeId?: string | null
   /** Total focus seconds logged against this task. Absent means 0. */
   timeSpentSeconds?: number
   /** Completed Pomodoro intervals logged against this task. Absent means 0. */
@@ -85,6 +101,10 @@ export interface BoardWithTasks extends Board {
   tasks: Task[]
   /** Present when the repository reported the stored file is nearing GitHub's 1 MB limit. */
   sizeWarning?: BoardSizeWarning | null
+  /** Board-scoped roster projection returned by the API (never stored on disk). */
+  members?: BoardMember[]
+  /** Minimal display info for former/disabled/viewer assignees referenced by completed tasks. */
+  knownAssignees?: BoardMember[]
 }
 
 export interface BoardSummary extends Board {
@@ -101,6 +121,7 @@ export interface TodayBoard {
   id: string
   name: string
   accent: BoardAccent
+  mode?: BoardMode
   role: BoardAccess
   sha: string
   editable: boolean
@@ -132,8 +153,10 @@ export interface TodayPayload {
   boards: TodayBoard[]
   /** Open tasks that are overdue, due today, or starred for today. */
   tasks: TodayTask[]
-  /** Open tasks offered for quick-attaching in Focus Mode. */
+  /** Open tasks offered for quick-attaching in Focus Mode (filtered by board mode / assignee). */
   attachable: TodayTask[]
+  /** Open tasks across all accessible boards for Cmd+K global search. */
+  searchable?: TodayTask[]
   completedToday: TodayTask[]
   focus: {
     seconds: number
@@ -148,6 +171,7 @@ export interface TaskPatch {
   priority?: Priority
   tags?: string[]
   dueDate?: string | null
+  assigneeId?: string | null
 }
 
 /** A timeblock for one local day: start is minutes from midnight, duration is 15–180 minutes. */
@@ -165,6 +189,7 @@ export interface CreateTaskInput {
   priority?: Priority
   tags?: string[]
   dueDate?: string | null
+  assigneeId?: string | null
 }
 
 export interface CreateUserInput {

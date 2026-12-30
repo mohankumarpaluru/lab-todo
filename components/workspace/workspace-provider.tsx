@@ -38,6 +38,7 @@ import { getRepository, resetRepository } from '@/lib/workspace/repository-insta
 import { soundEngine } from '@/lib/workspace/sound-engine'
 import type {
   BoardAccent,
+  BoardMode,
   BoardShare,
   BoardSummary,
   BoardViewMode,
@@ -230,8 +231,9 @@ export interface WorkspaceContextValue {
   moveColumn: (boardId: string, columnId: string, direction: -1 | 1) => Promise<void>
   deleteColumn: (boardId: string, columnId: string, moveTasksTo: string | null) => Promise<void>
 
-  createBoard: (title: string, accent?: BoardAccent) => Promise<string>
-  renameBoard: (boardId: string, title: string, accent?: BoardAccent) => Promise<void>
+  createBoard: (title: string, accent?: BoardAccent, mode?: BoardMode) => Promise<string>
+  renameBoard: (boardId: string, title: string, accent?: BoardAccent, mode?: BoardMode) => Promise<void>
+  setBoardMode: (boardId: string, mode: BoardMode) => Promise<void>
   deleteBoard: (boardId: string) => Promise<void>
   setShares: (boardId: string, shares: BoardShare[]) => Promise<void>
 
@@ -971,9 +973,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // -------------------------------------------------------------------- boards
 
-  async function createBoard(title: string, accent?: BoardAccent): Promise<string> {
-    const created = await track(() => getRepository().createBoard(title, accent))
+  async function createBoard(title: string, accent?: BoardAccent, mode?: BoardMode): Promise<string> {
+    const created = await track(() => getRepository().createBoard(title, accent, mode))
     setBoardsState([summarizeBoard(created), ...boardsRef.current])
+    refreshTodayInBackground()
     return created.id
   }
 
@@ -996,55 +999,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     throw error
   }
 
-  async function renameBoard(boardId: string, title: string, accent?: BoardAccent) {
-    const now = new Date().toISOString()
-    const current = boardRef.current
-    if (current?.id === boardId) {
-      setBoardState({
-        ...current,
-        title,
-        ...(accent !== undefined ? { accent } : null),
-        updatedAt: now,
-        updatedBy: actorId(),
-      })
+  function applyUpdatedBoardSettings(boardId: string, updated: BoardWithTasks) {
+    const active = boardRef.current
+    if (active?.id === boardId) {
+      boardSeq.current += 1
+      confirmedBoardRef.current = updated
+      setBoardState(updated)
+    } else if (confirmedBoardRef.current?.id === boardId) {
+      confirmedBoardRef.current = updated
     }
-    setBoardsState(
-      boardsRef.current.map((item) =>
-        item.id === boardId ? { ...item, title, ...(accent !== undefined ? { accent } : null) } : item,
-      ),
-    )
+    syncBoardSummary(updated)
+    if (updated.mode !== 'team') {
+      setFilters((previous) => (previous.assigneeIds.length > 0 ? { ...previous, assigneeIds: [] } : previous))
+    }
+    refreshTodayInBackground()
+  }
+
+  async function renameBoard(boardId: string, title: string, accent?: BoardAccent, mode?: BoardMode) {
     try {
-      const updated = await track(() => getRepository().renameBoard(boardId, title, accent))
-      const active = boardRef.current
-      if (active?.id === boardId) {
-        setBoardState({
-          ...active,
-          title: updated.title,
-          accent: updated.accent,
-          shares: updated.shares,
-          updatedAt: updated.updatedAt,
-          updatedBy: updated.updatedBy,
-        })
-      }
-      if (confirmedBoardRef.current?.id === boardId) {
-        confirmedBoardRef.current = {
-          ...confirmedBoardRef.current,
-          title: updated.title,
-          accent: updated.accent,
-          shares: updated.shares,
-          updatedAt: updated.updatedAt,
-          updatedBy: updated.updatedBy,
-        }
-      }
-      setBoardsState(
-        boardsRef.current.map((item) =>
-          item.id === boardId
-            ? { ...item, title: updated.title, accent: updated.accent, updatedAt: updated.updatedAt }
-            : item,
-        ),
-      )
+      const updated = await track(() => getRepository().renameBoard(boardId, title, accent, mode))
+      applyUpdatedBoardSettings(boardId, updated)
     } catch (error) {
-      await handleBoardSettingsFailure(error, boardId, 'That board could not be renamed.')
+      await handleBoardSettingsFailure(error, boardId, 'That board could not be updated.')
+    }
+  }
+
+  async function setBoardMode(boardId: string, mode: BoardMode) {
+    try {
+      const updated = await track(() => getRepository().setBoardMode(boardId, mode))
+      applyUpdatedBoardSettings(boardId, updated)
+    } catch (error) {
+      await handleBoardSettingsFailure(error, boardId, 'Board mode could not be updated.')
     }
   }
 
@@ -1082,23 +1067,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   async function setShares(boardId: string, shares: BoardShare[]) {
     try {
       const updated = await track(() => getRepository().setBoardShares(boardId, shares))
-      const current = boardRef.current
-      if (current?.id === boardId) {
-        setBoardState({ ...current, shares: updated.shares, updatedAt: updated.updatedAt, updatedBy: updated.updatedBy })
-      }
-      if (confirmedBoardRef.current?.id === boardId) {
-        confirmedBoardRef.current = {
-          ...confirmedBoardRef.current,
-          shares: updated.shares,
-          updatedAt: updated.updatedAt,
-          updatedBy: updated.updatedBy,
-        }
-      }
-      setBoardsState(
-        boardsRef.current.map((item) =>
-          item.id === boardId ? { ...item, shares: updated.shares, updatedAt: updated.updatedAt } : item,
-        ),
-      )
+      applyUpdatedBoardSettings(boardId, updated)
     } catch (error) {
       await handleBoardSettingsFailure(error, boardId, 'Sharing could not be updated.')
     }
@@ -1671,6 +1640,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     deleteColumn,
     createBoard,
     renameBoard,
+    setBoardMode,
     deleteBoard,
     setShares,
     toasts,

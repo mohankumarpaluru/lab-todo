@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Columns3, Download, FileJson, FileText, List, MoreHorizontal, Pencil, Plus, Trash2, UserPlus } from 'lucide-react'
+import { Columns3, Download, FileJson, FileText, List, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from 'lucide-react'
 import { WorkspaceError } from '@/lib/workspace/errors'
 import { saveExportFile } from '@/lib/workspace/export'
 import { filterTasks, isFilterActive } from '@/lib/workspace/filters'
+import { isTeamMode, resolveRosterMembers } from '@/lib/workspace/members'
 import { getRepository } from '@/lib/workspace/repository-instance'
 import { BoardTitleDialog } from './board-dialogs'
 import { CreateTaskDialog } from './create-task-dialog'
@@ -87,6 +88,9 @@ export function BoardView() {
   const canEdit = permissions.canEditTasks
   const canManageColumns = permissions.canManageColumns
   const canManage = permissions.canManageBoard
+  const team = isTeamMode(board)
+  const isShared = board.shares.length > 0
+  const roster = resolveRosterMembers(board, [])
   const hasAnyTasks = board.tasks.length > 0
   const filtersActive = isFilterActive(filters)
   const visibleTasks = filterTasks(board.tasks, filters)
@@ -114,14 +118,47 @@ export function BoardView() {
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">
               {canEdit ? (canManage ? 'Board · Owner' : 'Board · Editor') : 'Board · Read-Only'}
+              {team ? ' · Team' : ''}
             </span>
             <h1 className="text-balance text-display font-semibold leading-[1.2] tracking-[-0.02em] text-ink">
               {board.title}
             </h1>
-            <p className="font-mono text-[11px] tabular-nums text-muted">
-              {openCount} open <span aria-hidden="true">·</span> {doneCount} done <span aria-hidden="true">·</span>{' '}
-              {donePercent}%
-            </p>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <p className="font-mono text-[11px] tabular-nums text-muted">
+                {openCount} open <span aria-hidden="true">·</span> {doneCount} done <span aria-hidden="true">·</span>{' '}
+                {donePercent}%
+              </p>
+              {isShared ? (
+                <button
+                  type="button"
+                  data-board-members-btn="true"
+                  onClick={() => setShareOpen(true)}
+                  aria-label={`View board members (${roster.length})`}
+                  className="lab-press inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2 font-mono text-[10px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+                >
+                  {team ? (
+                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                      {roster.slice(0, 3).map((member) => {
+                        const letter = (member.displayName.trim()[0] ?? '?').toUpperCase()
+                        return (
+                          <span
+                            key={member.id}
+                            className="inline-flex size-[18px] items-center justify-center rounded-full border border-line bg-raised font-mono text-[9px] font-medium text-ink"
+                          >
+                            {letter}
+                          </span>
+                        )
+                      })}
+                    </span>
+                  ) : (
+                    <Users className="size-3 text-dim" aria-hidden="true" />
+                  )}
+                  <span className="tabular-nums">
+                    {team ? `${roster.length}` : `Members · ${roster.length}`}
+                  </span>
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
@@ -175,7 +212,7 @@ export function BoardView() {
                   </IconButton>
                 )}
                 entries={[
-                  { id: 'rename', label: 'Rename board', icon: Pencil, onSelect: () => setRenameOpen(true) },
+                  { id: 'rename', label: 'Board settings', icon: Pencil, onSelect: () => setRenameOpen(true) },
                   { type: 'separator', id: 'board-sep' },
                   { id: 'delete', label: 'Delete board', icon: Trash2, danger: true, onSelect: () => setDeleteOpen(true) },
                 ]}
@@ -253,25 +290,33 @@ export function BoardView() {
         <ListView board={board} canEdit={canEdit} onAddTask={() => setCreateOpen(true)} />
       )}
 
-      {canManage ? (
-        <ShareModal
-          board={
-            shareOpen
-              ? { id: board.id, title: board.title, ownerId: board.ownerId, shares: board.shares }
-              : null
-          }
-          onClose={() => setShareOpen(false)}
-        />
-      ) : null}
+      <ShareModal
+        board={
+          shareOpen
+            ? {
+                id: board.id,
+                title: board.title,
+                ownerId: board.ownerId,
+                shares: board.shares,
+                mode: board.mode,
+                members: board.members,
+                tasks: board.tasks,
+              }
+            : null
+        }
+        readOnly={!canManage}
+        onClose={() => setShareOpen(false)}
+      />
 
       <BoardTitleDialog
         open={renameOpen && canManage}
         mode="rename"
         initialTitle={board.title}
         initialAccent={board.accent}
+        initialBoardMode={board.mode ?? 'individual'}
         onClose={() => setRenameOpen(false)}
-        onSubmit={async (title, accent) => {
-          await renameBoard(board.id, title, accent)
+        onSubmit={async (title, accent, boardMode) => {
+          await renameBoard(board.id, title, accent, boardMode)
         }}
       />
 

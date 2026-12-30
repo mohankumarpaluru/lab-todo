@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { columnStatusDotClass, resolveAccent } from '@/lib/workspace/accents'
+import { isTeamMode, resolveAssigneeDisplay } from '@/lib/workspace/members'
 import { isFilterActive } from '@/lib/workspace/filters'
 import {
   computeMoveTarget,
@@ -62,8 +63,9 @@ function MobileAccordionCard({
   onToggleComplete,
   onOpenMove,
 }: MobileAccordionCardProps) {
-  const { toggleTodayFocus } = useWorkspace()
+  const { toggleTodayFocus, users } = useWorkspace()
   const focus = useFocus()
+  const assignee = isTeamMode(board) ? resolveAssigneeDisplay(task, board, users) : null
   const [pending, setPending] = useState<boolean | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -144,6 +146,7 @@ function MobileAccordionCard({
             task={task}
             completed={completed}
             showTodayStar={canEdit}
+            assignee={assignee}
             activeSpotlightTag={activeSpotlightTag}
             onHoverTag={onHoverTag}
             onClickTag={onClickTag}

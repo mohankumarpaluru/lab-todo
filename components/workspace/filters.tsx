@@ -8,6 +8,7 @@ import {
   dueFilterLabel,
   type FilterState,
 } from '@/lib/workspace/filters'
+import { isTeamMode, resolveRosterMembers, UNASSIGNED_FILTER_ID } from '@/lib/workspace/members'
 import { PRIORITIES, PRIORITY_LABEL, type Priority } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { Popover } from './ui/floating'
@@ -46,9 +47,11 @@ function FilterGroup({ title, children }: { title: string; children: React.React
 }
 
 function FilterPanel() {
-  const { board, filters, setFilters, clearFilters } = useWorkspace()
+  const { board, users, session, filters, setFilters, clearFilters } = useWorkspace()
   if (!board) return null
   const tags = boardTags(board.tasks)
+  const team = isTeamMode(board)
+  const roster = team ? resolveRosterMembers(board, users) : []
   const active = countActiveFilters(filters)
 
   const dueOptions: Array<{ value: FilterState['due']; label: string }> = [
@@ -132,6 +135,51 @@ function FilterPanel() {
         ))}
       </FilterGroup>
 
+      {team ? (
+        <FilterGroup title="Assignee">
+          {session ? (
+            <TogglePill
+              active={filters.assigneeIds.includes(session.id)}
+              onClick={() =>
+                setFilters((previous) => ({
+                  ...previous,
+                  assigneeIds: toggleValue(previous.assigneeIds, session.id),
+                }))
+              }
+            >
+              Assigned to me
+            </TogglePill>
+          ) : null}
+          <TogglePill
+            active={filters.assigneeIds.includes(UNASSIGNED_FILTER_ID)}
+            onClick={() =>
+              setFilters((previous) => ({
+                ...previous,
+                assigneeIds: toggleValue(previous.assigneeIds, UNASSIGNED_FILTER_ID),
+              }))
+            }
+          >
+            Unassigned
+          </TogglePill>
+          {roster
+            .filter((member) => member.id !== session?.id && member.assignable)
+            .map((member) => (
+              <TogglePill
+                key={member.id}
+                active={filters.assigneeIds.includes(member.id)}
+                onClick={() =>
+                  setFilters((previous) => ({
+                    ...previous,
+                    assigneeIds: toggleValue(previous.assigneeIds, member.id),
+                  }))
+                }
+              >
+                {member.displayName}
+              </TogglePill>
+            ))}
+        </FilterGroup>
+      ) : null}
+
       {tags.length > 0 ? (
         <FilterGroup title="Tags">
           {tags.map((tag) => (
@@ -184,10 +232,11 @@ export function FilterButton() {
 }
 
 export function FilterChips({ className }: { className?: string }) {
-  const { board, filters, setFilters, clearFilters } = useWorkspace()
+  const { board, users, session, filters, setFilters, clearFilters } = useWorkspace()
   if (!board) return null
 
   const chips: Array<{ key: string; group: string; value: string; remove: () => void }> = []
+  const roster = isTeamMode(board) ? resolveRosterMembers(board, users) : []
 
   for (const columnId of filters.columnIds) {
     const column = board.columns.find((candidate) => candidate.id === columnId)
@@ -212,6 +261,24 @@ export function FilterChips({ className }: { className?: string }) {
       group: 'Tag',
       value: `#${tag}`,
       remove: () => setFilters((previous) => ({ ...previous, tags: previous.tags.filter((item) => item !== tag) })),
+    })
+  }
+  for (const assigneeId of filters.assigneeIds) {
+    const label =
+      assigneeId === UNASSIGNED_FILTER_ID
+        ? 'Unassigned'
+        : assigneeId === session?.id
+          ? 'Me'
+          : roster.find((member) => member.id === assigneeId)?.displayName ?? 'Member'
+    chips.push({
+      key: `assignee-${assigneeId}`,
+      group: 'Assignee',
+      value: label,
+      remove: () =>
+        setFilters((previous) => ({
+          ...previous,
+          assigneeIds: previous.assigneeIds.filter((item) => item !== assigneeId),
+        })),
     })
   }
   if (filters.due !== 'any') {

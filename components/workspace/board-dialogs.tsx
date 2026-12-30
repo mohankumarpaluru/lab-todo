@@ -4,18 +4,20 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { BOARD_ACCENTS, resolveAccent } from '@/lib/workspace/accents'
 import { WorkspaceError } from '@/lib/workspace/errors'
-import type { BoardAccent } from '@/lib/workspace/types'
+import type { BoardAccent, BoardMode } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
+import { Segmented } from './ui/segmented'
 
 interface BoardTitleDialogProps {
   open: boolean
   mode: 'create' | 'rename'
   initialTitle?: string
   initialAccent?: BoardAccent
+  initialBoardMode?: BoardMode
   onClose: () => void
-  onSubmit: (title: string, accent: BoardAccent) => Promise<void>
+  onSubmit: (title: string, accent: BoardAccent, boardMode: BoardMode) => Promise<void>
 }
 
 export function BoardTitleDialog({
@@ -23,13 +25,16 @@ export function BoardTitleDialog({
   mode,
   initialTitle = '',
   initialAccent,
+  initialBoardMode = 'individual',
   onClose,
   onSubmit,
 }: BoardTitleDialogProps) {
   const inputId = useId()
   const accentLabelId = useId()
+  const modeLabelId = useId()
   const [title, setTitle] = useState(initialTitle)
   const [accent, setAccent] = useState<BoardAccent>(resolveAccent(initialAccent))
+  const [boardMode, setBoardMode] = useState<BoardMode>(initialBoardMode)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -37,12 +42,15 @@ export function BoardTitleDialog({
     if (open) {
       setTitle(initialTitle)
       setAccent(resolveAccent(initialAccent))
+      setBoardMode(initialBoardMode)
       setError(null)
       setBusy(false)
     }
-  }, [open, initialTitle, initialAccent])
+  }, [open, initialTitle, initialAccent, initialBoardMode])
 
   const creating = mode === 'create'
+  const switchingToTeam = !creating && initialBoardMode === 'individual' && boardMode === 'team'
+  const switchingToIndividual = !creating && initialBoardMode === 'team' && boardMode === 'individual'
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -55,7 +63,7 @@ export function BoardTitleDialog({
     setBusy(true)
     setError(null)
     try {
-      await onSubmit(value, accent)
+      await onSubmit(value, accent, boardMode)
       onClose()
     } catch (caught) {
       setError(caught instanceof WorkspaceError ? caught.message : 'That board could not be saved.')
@@ -67,7 +75,7 @@ export function BoardTitleDialog({
     <Dialog
       open={open}
       onClose={busy ? () => undefined : onClose}
-      title={creating ? 'New board' : 'Rename board'}
+      title={creating ? 'New board' : 'Board settings'}
       description={creating ? 'Starts with Backlog, Todo, In Progress and Done.' : undefined}
     >
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
@@ -124,13 +132,39 @@ export function BoardTitleDialog({
             </span>
           </div>
         </div>
+        <div className="flex flex-col gap-1.5">
+          <span id={modeLabelId} className="text-ui font-medium text-ink">
+            Board mode
+          </span>
+          <Segmented<BoardMode>
+            size="sm"
+            ariaLabel="Board mode"
+            value={boardMode}
+            onChange={(next) => {
+              if (!busy) setBoardMode(next)
+            }}
+            options={[
+              { value: 'individual', label: 'Individual' },
+              { value: 'team', label: 'Team' },
+            ]}
+          />
+          <p className="text-meta text-muted">
+            {switchingToTeam
+              ? 'Existing unassigned tasks will be assigned to you.'
+              : switchingToIndividual
+                ? 'Existing assignments stay saved privately if you switch back later.'
+                : boardMode === 'team'
+                  ? 'Enables task assignment for owner and editors. Today shows only tasks assigned to you.'
+                  : 'Personal workflow with optional sharing. Tasks auto-assign to the owner.'}
+          </p>
+        </div>
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>
             {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-            {creating ? 'Create board' : 'Save name'}
+            {creating ? 'Create board' : 'Save changes'}
           </Button>
         </div>
       </form>

@@ -1,5 +1,8 @@
 import { WorkspaceError } from './errors'
 import type {
+  Board,
+  BoardMode,
+  BoardShare,
   BoardSummary,
   BoardWithTasks,
   Column,
@@ -9,6 +12,14 @@ import type {
   TaskPatch,
   TaskSchedule,
 } from './types'
+
+export function resolveBoardMode(board: Pick<Board, 'mode'> | null | undefined): BoardMode {
+  return board?.mode === 'team' ? 'team' : 'individual'
+}
+
+export function isSoloBoard(board: Pick<Board, 'shares'>): boolean {
+  return board.shares.length === 0
+}
 
 export const DEFAULT_COLUMNS: Array<Pick<Column, 'title' | 'isDone'>> = [
   { title: 'Backlog', isDone: false },
@@ -106,6 +117,7 @@ export function summarizeBoard(board: BoardWithTasks): BoardSummary {
     updatedBy: board.updatedBy,
     shares: board.shares.map((share) => ({ ...share })),
     accent: board.accent,
+    mode: resolveBoardMode(board),
     access: board.access,
     columns: board.columns.map((column) => ({ ...column })),
     totalCount: board.tasks.length,
@@ -241,6 +253,10 @@ export function createTaskInBoard(
   const title = normalizeTitle(input.title, 'Task title', 200)
   const priority: Priority = input.priority && PRIORITY_VALUES.includes(input.priority) ? input.priority : 'medium'
 
+  const mode = resolveBoardMode(board)
+  const defaultAssigneeId =
+    mode === 'individual' || board.shares.length === 0 ? board.ownerId : (input.assigneeId ?? null)
+
   const tasks = cloneTasks(board.tasks)
   const task: Task = {
     id: createId('task'),
@@ -255,6 +271,7 @@ export function createTaskInBoard(
     ...(column.isDone ? { completedAt: now } : null),
     previousColumnId: column.isDone ? firstNonDoneColumn(board.columns)?.id ?? null : null,
     order: columnTasks(tasks, column.id).length,
+    assigneeId: defaultAssigneeId,
     createdBy: actorId,
     updatedBy: actorId,
     createdAt: now,
@@ -287,10 +304,12 @@ export function updateTaskInBoard(
   }
   if (patch.tags !== undefined) next.tags = normalizeTags(patch.tags)
   if (patch.dueDate !== undefined) next.dueDate = normalizeDueDate(patch.dueDate)
+  if (patch.assigneeId !== undefined) next.assigneeId = patch.assigneeId
 
   const changed = (Object.keys(next) as Array<keyof TaskPatch>).some((key) => {
     const before = task[key]
     const after = next[key]
+    if (key === 'assigneeId') return (before ?? null) !== (after ?? null)
     if (Array.isArray(before) && Array.isArray(after)) return before.join('\u0000') !== after.join('\u0000')
     return before !== after
   })
@@ -298,6 +317,57 @@ export function updateTaskInBoard(
 
   Object.assign(task, next, { updatedBy: actorId, updatedAt: now })
   return { ...board, tasks }
+}
+
+/**
+ * Applies board mode and share transitions deterministically:
+ * 1) Always unassign open tasks belonging to removed members or editors downgraded to viewer
+ *    (regardless of current mode so stale assignees never leak after team -> individual).
+ *    Completed tasks preserve their assigneeId for historical attribution.
+ * 2) When switching individual -> team, backfill missing assigneeId with board.ownerId AFTER step 1.
+ * 3) When switching team -> individual, preserve remaining assigneeId values non-destructively.
+ */
+export function applyBoardSettingsTransition(
+  board: { ownerId: string; mode?: BoardMode; shares: BoardShare[]; tasks: Task[] },
+  nextMode: BoardMode,
+  nextShares: BoardShare[],
+  actorId: string,
+  now: string,
+): Task[] {
+  const prevMode = resolveBoardMode(board)
+  const prevEditors = new Set(board.shares.filter((share) => share.role === 'editor').map((share) => share.userId))
+  const nextEditors = new Set(nextShares.filter((share) => share.role === 'editor').map((share) => share.userId))
+  const nextShareIds = new Set(nextShares.map((share) => share.userId))
+
+  const strippedOpenAssignees = new Set<string>()
+  for (const prevShare of board.shares) {
+    const removed = !nextShareIds.has(prevShare.userId)
+    const downgraded = prevEditors.has(prevShare.userId) && !nextEditors.has(prevShare.userId)
+    if (removed || downgraded) strippedOpenAssignees.add(prevShare.userId)
+  }
+
+  const shouldBackfillOwner = prevMode === 'individual' && nextMode === 'team'
+  const tasks = cloneTasks(board.tasks)
+  let changed = false
+
+  for (const task of tasks) {
+    let taskChanged = false
+    if (!task.completed && task.assigneeId && strippedOpenAssignees.has(task.assigneeId)) {
+      task.assigneeId = null
+      taskChanged = true
+    }
+    if (shouldBackfillOwner && !task.assigneeId) {
+      task.assigneeId = board.ownerId
+      taskChanged = true
+    }
+    if (taskChanged) {
+      task.updatedBy = actorId
+      task.updatedAt = now
+      changed = true
+    }
+  }
+
+  return changed ? tasks : board.tasks
 }
 
 export function deleteTaskInBoard(board: BoardWithTasks, taskId: string): BoardWithTasks {

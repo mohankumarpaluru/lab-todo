@@ -321,7 +321,7 @@ describe('GET /api/today aggregation and RBAC filtering', () => {
 
     const uma = await RequestCapture.from(await todayGet(cookies.uma, '?day=2026-03-10&tzOffset=0'))
     expect(uma.status).toBe(200)
-    expect(uma.json.boards).toEqual([{ id: 'board-ada', name: 'Ada Board', accent: 'terracotta', role: 'editor', sha: expect.any(String), editable: true }])
+    expect(uma.json.boards).toEqual([{ id: 'board-ada', name: 'Ada Board', accent: 'terracotta', mode: 'individual', role: 'editor', sha: expect.any(String), editable: true }])
     expect(uma.text).not.toContain('Secret Roadmap')
     expect(uma.text).not.toContain('Team Roadmap')
 
@@ -352,40 +352,49 @@ describe('GET /api/today aggregation and RBAC filtering', () => {
       sha: fileSha(github, 'boards/board-team.json'),
     })
 
-    const tasks = val.json.tasks as Array<{ id: string; boardId: string; editable: boolean; boardRole: string }>
-    const ids = tasks.map((task) => task.id)
-    expect(ids).toEqual(expect.arrayContaining(['task-overdue', 'task-due-today', 'task-starred']))
-    expect(ids).not.toContain('task-done-today')
-    expect(ids).not.toContain('task-done-yesterday')
-    // Viewer boards are labeled read-only on every task.
-    expect(tasks.every((task) => task.editable === false && task.boardRole === 'viewer')).toBe(true)
+    // Non-owner shared onto someone else's Individual board gets zero tasks/focus in personal Today,
+    // while searchable keeps open tasks (labeled read-only) for Cmd+K global search.
+    const valTasks = val.json.tasks as Array<{ id: string }>
+    expect(valTasks).toEqual([])
+    expect(val.json.attachable).toEqual([])
+    expect(val.json.completedToday).toEqual([])
+    expect((val.json.focus as { seconds: number; pomodoros: number }).seconds).toBe(0)
 
-    const attachable = val.json.attachable as Array<{ id: string; editable: boolean }>
-    expect(attachable.map((task) => task.id)).toEqual(expect.arrayContaining(['task-overdue', 'task-due-today', 'task-starred', 'task-logged-today']))
-    expect(attachable.some((task) => task.id === 'task-done-today')).toBe(false)
-    expect(attachable.every((task) => task.editable === false)).toBe(true)
+    const searchable = val.json.searchable as Array<{ id: string; editable: boolean; boardRole: string }>
+    expect(searchable.map((task) => task.id)).toEqual(
+      expect.arrayContaining(['task-overdue', 'task-due-today', 'task-starred', 'task-logged-today']),
+    )
+    expect(searchable.some((task) => task.id === 'task-done-today')).toBe(false)
+    expect(searchable.every((task) => task.editable === false && task.boardRole === 'viewer')).toBe(true)
 
-    const completedToday = val.json.completedToday as Array<{ id: string; boardTitle: string }>
-    expect(completedToday.map((task) => task.id)).toEqual(['task-done-today'])
-    expect(completedToday[0].boardTitle).toBe('Team Roadmap')
-
-    const focus = val.json.focus as {
-      seconds: number
-      pomodoros: number
-      entries: Array<{ taskId: string; seconds: number; boardTitle: string }>
-    }
-    expect(focus.seconds).toBe(2100)
-    expect(focus.pomodoros).toBe(1)
-    expect(focus.entries.map((entry) => entry.taskId)).toEqual(expect.arrayContaining(['task-done-today', 'task-logged-today']))
-    expect(focus.entries.some((entry) => entry.taskId === 'task-done-yesterday')).toBe(false)
-
+    // Board owner (olive) gets all overdue, starred, due-today, completed-today and focus totals for her Individual boards.
     const olive = await RequestCapture.from(await todayGet(cookies.olive, '?day=2026-03-10&tzOffset=0'))
     const oliveBoardIds = (olive.json.boards as Array<{ id: string }>).map((board) => board.id)
     expect(oliveBoardIds).toEqual(expect.arrayContaining(['board-team', 'board-secret']))
     expect(oliveBoardIds).not.toContain('board-ada')
     expect(olive.text).not.toContain('Ada due today')
     const oliveTasks = olive.json.tasks as Array<{ id: string; editable: boolean; boardRole: string }>
+    const oliveIds = oliveTasks.map((task) => task.id)
+    expect(oliveIds).toEqual(expect.arrayContaining(['task-overdue', 'task-due-today', 'task-starred']))
+    expect(oliveIds).not.toContain('task-done-today')
+    expect(oliveIds).not.toContain('task-done-yesterday')
     expect(oliveTasks.find((task) => task.id === 'task-secret')).toMatchObject({ editable: true, boardRole: 'owner' })
+
+    const oliveCompleted = olive.json.completedToday as Array<{ id: string; boardTitle: string }>
+    expect(oliveCompleted.map((task) => task.id)).toEqual(['task-done-today'])
+    expect(oliveCompleted[0].boardTitle).toBe('Team Roadmap')
+
+    const oliveFocus = olive.json.focus as {
+      seconds: number
+      pomodoros: number
+      entries: Array<{ taskId: string; seconds: number; boardTitle: string }>
+    }
+    expect(oliveFocus.seconds).toBe(2100)
+    expect(oliveFocus.pomodoros).toBe(1)
+    expect(oliveFocus.entries.map((entry) => entry.taskId)).toEqual(
+      expect.arrayContaining(['task-done-today', 'task-logged-today']),
+    )
+    expect(oliveFocus.entries.some((entry) => entry.taskId === 'task-done-yesterday')).toBe(false)
   })
 
   it('computes the day window from day + tzOffset and validates the query', async () => {

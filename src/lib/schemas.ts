@@ -9,9 +9,11 @@ export const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,23}$/
 export const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 export const BOARD_ACCENT_VALUES = ['terracotta', 'cobalt', 'sage', 'ochre', 'plum', 'slate'] as const
+export const BOARD_MODE_VALUES = ['individual', 'team'] as const
 export const PRIORITY_VALUES = ['low', 'medium', 'high'] as const
 
 export const boardAccentSchema = z.enum(BOARD_ACCENT_VALUES)
+export const boardModeSchema = z.enum(BOARD_MODE_VALUES)
 export const prioritySchema = z.enum(PRIORITY_VALUES)
 export const shareRoleSchema = z.enum(['editor', 'viewer'])
 export const idSchema = z.string().regex(ID_PATTERN, 'Invalid identifier.')
@@ -66,6 +68,8 @@ export const taskSchema = z
     completed: z.boolean(),
     previousColumnId: idSchema.nullable(),
     order: z.number().int().min(0),
+    // Backward-compatible task assignment field: omitted on older files.
+    assigneeId: idSchema.nullable().optional(),
     // Backward-compatible focus fields: older files omit them and read as zero/false.
     timeSpentSeconds: z.number().int().min(0).max(100_000_000).optional(),
     pomodoroCount: z.number().int().min(0).max(100_000).optional(),
@@ -92,6 +96,7 @@ export const boardFileSchema = z
     updatedAt: timestampSchema,
     updatedBy: z.string().min(1).max(128),
     accent: boardAccentSchema.default('terracotta'),
+    mode: boardModeSchema.optional(),
     shares: z.array(shareSchema).max(500),
     columns: z.array(columnSchema).min(1).max(50),
     tasks: z.array(taskSchema).max(5000),
@@ -104,6 +109,7 @@ export const boardIndexEntrySchema = z
     title: z.string().min(1).max(80),
     ownerId: idSchema,
     accent: boardAccentSchema.default('terracotta'),
+    mode: boardModeSchema.optional(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
     updatedBy: z.string().min(1).max(128),
@@ -212,6 +218,7 @@ export const createBoardBodySchema = z
   .object({
     title: boardTitleSchema,
     accent: boardAccentSchema.optional(),
+    mode: boardModeSchema.optional(),
   })
   .strict()
 
@@ -220,12 +227,17 @@ export const updateBoardBodySchema = z
     expectedSha: shaSchema,
     title: boardTitleSchema.optional(),
     accent: boardAccentSchema.optional(),
+    mode: boardModeSchema.optional(),
     shares: z.array(shareSchema).max(500).optional(),
   })
   .strict()
   .refine(
-    (value) => value.title !== undefined || value.accent !== undefined || value.shares !== undefined,
-    { message: 'Provide a title, accent, or shares to update.' },
+    (value) =>
+      value.title !== undefined ||
+      value.accent !== undefined ||
+      value.mode !== undefined ||
+      value.shares !== undefined,
+    { message: 'Provide a title, accent, mode, or shares to update.' },
   )
 
 export const taskPatchInputSchema = z
@@ -240,6 +252,7 @@ export const taskPatchInputSchema = z
     priority: prioritySchema.optional(),
     tags: z.array(z.string().max(24)).max(8).optional(),
     dueDate: dateOnlySchema.nullable().optional(),
+    assigneeId: idSchema.nullable().optional(),
   })
   .strict()
 
@@ -275,6 +288,7 @@ export const mutationOpSchema = z.discriminatedUnion('type', [
       priority: prioritySchema.optional(),
       tags: z.array(z.string().max(24)).max(8).optional(),
       dueDate: dateOnlySchema.nullable().optional(),
+      assigneeId: idSchema.nullable().optional(),
     })
     .strict(),
   z.object({ type: z.literal('task.update'), taskId: idSchema, patch: taskPatchInputSchema }).strict(),

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { ChevronDown, LoaderCircle } from 'lucide-react'
+import { getAssignableMembers, isTeamMode } from '@/lib/workspace/members'
 import { parseQuickCapture } from '@/lib/workspace/quick-capture'
 import { PRIORITIES, PRIORITY_LABEL, type Priority, type Task } from '@/lib/workspace/types'
 import { QuickCaptureField } from './quick-capture-field'
@@ -30,17 +31,22 @@ function SelectWrap({ children }: { children: React.ReactNode }) {
 }
 
 export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = false, onCreated }: CreateTaskDialogProps) {
-  const { boards, board: activeBoard, createTask } = useWorkspace()
+  const { boards, board: activeBoard, users, session, createTask } = useWorkspace()
   const titleId = useId()
   const [boardId, setBoardId] = useState('')
   const [columnId, setColumnId] = useState('')
   const [title, setTitle] = useState('')
   const [priority, setPriority] = useState<Priority>('medium')
+  const [assigneeId, setAssigneeId] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const columnsOf = (id: string) => (activeBoard?.id === id ? activeBoard.columns : boards.find((item) => item.id === id)?.columns ?? [])
   const columns = columnsOf(boardId)
+  const targetBoard =
+    activeBoard?.id === boardId ? activeBoard : boards.find((item) => item.id === boardId) ?? null
+  const showAssigneePicker = Boolean(targetBoard && isTeamMode(targetBoard) && targetBoard.shares.length > 0)
+  const assignableMembers = showAssigneePicker && targetBoard ? getAssignableMembers(targetBoard, users) : []
   const parsed = useMemo(() => parseQuickCapture(title), [title])
 
   useEffect(() => {
@@ -51,6 +57,7 @@ export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = fa
     setColumnId((list.find((column) => !column.isDone) ?? list[0])?.id ?? '')
     setTitle('')
     setPriority('medium')
+    setAssigneeId('')
     setError(null)
     setBusy(false)
     // Reset only when the dialog opens.
@@ -59,6 +66,7 @@ export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = fa
 
   function changeBoard(nextId: string) {
     setBoardId(nextId)
+    setAssigneeId('')
     const list = columnsOf(nextId)
     setColumnId((list.find((column) => !column.isDone) ?? list[0])?.id ?? '')
   }
@@ -84,6 +92,7 @@ export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = fa
       priority: parsed.priority ?? priority,
       ...(parsed.tags.length > 0 ? { tags: parsed.tags } : null),
       ...(parsed.dueDate ? { dueDate: parsed.dueDate } : null),
+      ...(showAssigneePicker ? { assigneeId: assigneeId || null } : null),
     })
     if (!created) {
       setError('That task could not be created.')
@@ -179,6 +188,50 @@ export function CreateTaskDialog({ open, onClose, defaultBoardId, lockBoard = fa
             </SelectWrap>
           </div>
         </div>
+
+        {showAssigneePicker ? (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={`${titleId}-assignee`} className="text-ui font-medium text-ink">
+              Assignee
+            </label>
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <select
+                  id={`${titleId}-assignee`}
+                  className="field appearance-none pr-8"
+                  value={assigneeId}
+                  onChange={(event) => setAssigneeId(event.target.value)}
+                  disabled={busy}
+                >
+                  <option value="">Unassigned</option>
+                  {assignableMembers.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.displayName}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted"
+                  aria-hidden="true"
+                />
+              </div>
+              {session &&
+              assigneeId !== session.id &&
+              assignableMembers.some((member) => member.id === session.id) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 shrink-0"
+                  disabled={busy}
+                  onClick={() => setAssigneeId(session.id)}
+                >
+                  Assign to me
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {error ? (
           <p role="alert" className="text-ui text-danger">
