@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: Request) {
   return runApi(async () => {
     const context = await requireAuth(request)
-    return jsonResponse({ users: await listUsers() }, { headers: sessionHeaders(context) })
+    return jsonResponse({ users: await listUsers(context.user) }, { headers: sessionHeaders(context) })
   })
 }
 

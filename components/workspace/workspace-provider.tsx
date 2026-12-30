@@ -232,8 +232,15 @@ export interface WorkspaceContextValue {
   deleteColumn: (boardId: string, columnId: string, moveTasksTo: string | null) => Promise<void>
 
   createBoard: (title: string, accent?: BoardAccent, mode?: BoardMode) => Promise<string>
-  renameBoard: (boardId: string, title: string, accent?: BoardAccent, mode?: BoardMode) => Promise<void>
+  renameBoard: (
+    boardId: string,
+    title: string,
+    accent?: BoardAccent,
+    mode?: BoardMode,
+    hideAdminsFromMembers?: boolean,
+  ) => Promise<void>
   setBoardMode: (boardId: string, mode: BoardMode) => Promise<void>
+  setBoardHideAdmins: (boardId: string, hideAdminsFromMembers: boolean) => Promise<void>
   deleteBoard: (boardId: string) => Promise<void>
   setShares: (boardId: string, shares: BoardShare[]) => Promise<void>
 
@@ -381,7 +388,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   function syncBoardSummary(next: BoardWithTasks) {
-    const summary = summarizeBoard(next)
+    const adminIds =
+      sessionRef.current?.role === 'admin'
+        ? new Set(usersRef.current.filter((candidate) => candidate.role === 'admin').map((candidate) => candidate.id))
+        : undefined
+    const summary = summarizeBoard(next, adminIds ? { adminIds } : undefined)
     const byId = new Map(boardsRef.current.map((candidate) => [candidate.id, candidate]))
     const existing = byId.get(summary.id)
     if (existing) byId.set(summary.id, { ...summary, access: summary.access ?? existing.access })
@@ -582,7 +593,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   async function refreshUsers() {
-    if (!canFetchWorkspaceData()) return
+    if (!canFetchWorkspaceData() || sessionRef.current?.role !== 'admin') return
     try {
       setUsersState(await getRepository().listUsers())
     } catch (error) {
@@ -738,7 +749,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       const [boardList, userList, todayPayload] = await Promise.all([
         repo.listBoards().catch(() => [] as BoardSummary[]),
-        repo.listUsers().catch(() => [] as User[]),
+        user.role === 'admin' ? repo.listUsers().catch(() => [] as User[]) : Promise.resolve([] as User[]),
         repo.getToday({ day: todayISO(), tzOffset: new Date().getTimezoneOffset() }).catch(() => null),
       ])
       if (cancelled) return
@@ -919,7 +930,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setReady(true)
       return
     }
-    await Promise.all([refreshUsers(), refreshBoards(), refreshToday()])
+    await Promise.all([
+      user.role === 'admin' ? refreshUsers() : Promise.resolve(),
+      refreshBoards(),
+      refreshToday(),
+    ])
     lastSyncedPathRef.current = '/'
     router.replace('/')
   }
@@ -940,7 +955,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const updated = await track(() => getRepository().changePassword(currentPassword, newPassword))
     setSessionState(updated)
     if (wasForced) {
-      await Promise.all([refreshUsers(), refreshBoards(), refreshToday()])
+      await Promise.all([
+        updated.role === 'admin' ? refreshUsers() : Promise.resolve(),
+        refreshBoards(),
+        refreshToday(),
+      ])
       lastSyncedPathRef.current = '/'
       router.replace('/')
     }
@@ -1015,9 +1034,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     refreshTodayInBackground()
   }
 
-  async function renameBoard(boardId: string, title: string, accent?: BoardAccent, mode?: BoardMode) {
+  async function renameBoard(
+    boardId: string,
+    title: string,
+    accent?: BoardAccent,
+    mode?: BoardMode,
+    hideAdminsFromMembers?: boolean,
+  ) {
     try {
-      const updated = await track(() => getRepository().renameBoard(boardId, title, accent, mode))
+      const updated = await track(() =>
+        getRepository().renameBoard(boardId, title, accent, mode, hideAdminsFromMembers),
+      )
       applyUpdatedBoardSettings(boardId, updated)
     } catch (error) {
       await handleBoardSettingsFailure(error, boardId, 'That board could not be updated.')
@@ -1030,6 +1057,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       applyUpdatedBoardSettings(boardId, updated)
     } catch (error) {
       await handleBoardSettingsFailure(error, boardId, 'Board mode could not be updated.')
+    }
+  }
+
+  async function setBoardHideAdmins(boardId: string, hideAdminsFromMembers: boolean) {
+    try {
+      const updated = await track(() => getRepository().setBoardHideAdmins(boardId, hideAdminsFromMembers))
+      applyUpdatedBoardSettings(boardId, updated)
+    } catch (error) {
+      await handleBoardSettingsFailure(error, boardId, 'Visibility settings could not be updated.')
     }
   }
 
@@ -1532,7 +1568,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       await commitPendingDelete()
       const [boardList, userList, todayPayload] = await Promise.all([
         getRepository().listBoards(),
-        getRepository().listUsers(),
+        sessionRef.current?.role === 'admin' ? getRepository().listUsers() : Promise.resolve(usersRef.current),
         getRepository().getToday({ day: todayISO(), tzOffset: new Date().getTimezoneOffset() }),
       ])
       setBoardsState(boardList)
@@ -1641,6 +1677,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     createBoard,
     renameBoard,
     setBoardMode,
+    setBoardHideAdmins,
     deleteBoard,
     setShares,
     toasts,

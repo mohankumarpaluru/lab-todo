@@ -14,7 +14,13 @@ import { ChevronDown, Play, Star, Trash2, X } from 'lucide-react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { checklistProgress, toggleChecklistItem } from '@/lib/workspace/checklist'
 import { formatDateTime, formatDueDate, formatDuration } from '@/lib/workspace/dates'
-import { formatAssigneeOptionLabel, getAssignableMembers, isTeamMode, resolveAssigneeDisplay } from '@/lib/workspace/members'
+import {
+  formatAssigneeOptionLabel,
+  getAssignableMembers,
+  isTeamMode,
+  resolveAssigneeDisplay,
+  resolveAuthorDisplay,
+} from '@/lib/workspace/members'
 import { PRIORITIES, PRIORITY_LABEL, type Priority, type Task, type TaskPatch } from '@/lib/workspace/types'
 import { cn } from '@/lib/utils'
 import { useFocus } from './focus/focus-provider'
@@ -331,7 +337,8 @@ export function TaskPanel() {
     focus.openStage()
   }
 
-  const nameOf = (id: string) => users.find((user) => user.id === id)?.displayName ?? 'Unknown user'
+  const createdBy = task ? resolveAuthorDisplay(task.createdBy, board, users) : null
+  const updatedBy = task ? resolveAuthorDisplay(task.updatedBy, board, users) : null
   const column = board && task ? board.columns.find((candidate) => candidate.id === task.columnId) : undefined
   const team = isTeamMode(board)
   const assignableMembers = team && board ? getAssignableMembers(board, users) : []
@@ -754,10 +761,24 @@ export function TaskPanel() {
             <footer className="shrink-0 border-t border-line px-5 py-3">
               <div className="flex flex-col gap-0.5 font-mono text-meta tabular-nums text-muted">
                 <p>
-                  Created by {nameOf(task.createdBy)} <span aria-hidden="true">·</span> {formatDateTime(task.createdAt)}
+                  {createdBy ? (
+                    <>
+                      Created by {createdBy.displayName} <span aria-hidden="true">·</span>{' '}
+                    </>
+                  ) : (
+                    'Created '
+                  )}
+                  {formatDateTime(task.createdAt)}
                 </p>
                 <p>
-                  Updated by {nameOf(task.updatedBy)} <span aria-hidden="true">·</span> {formatDateTime(task.updatedAt)}
+                  {updatedBy ? (
+                    <>
+                      Updated by {updatedBy.displayName} <span aria-hidden="true">·</span>{' '}
+                    </>
+                  ) : (
+                    'Updated '
+                  )}
+                  {formatDateTime(task.updatedAt)}
                 </p>
               </div>
             </footer>

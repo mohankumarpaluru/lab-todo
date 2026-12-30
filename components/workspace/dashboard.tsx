@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { motion } from 'motion/react'
-import { FileJson, FileText, MoreHorizontal, Pencil, Plus, Timer, Trash2, UserPlus, Users } from 'lucide-react'
+import { EyeOff, FileJson, FileText, MoreHorizontal, Pencil, Plus, Timer, Trash2, UserPlus, Users } from 'lucide-react'
 import { resolveAccent } from '@/lib/workspace/accents'
 import { formatDuration, formatRelative } from '@/lib/workspace/dates'
 import { WorkspaceError } from '@/lib/workspace/errors'
@@ -35,6 +35,7 @@ interface BoardTileProps {
   code: string
   accessLabel: string
   canManage: boolean
+  isAdmin: boolean
   onOpen: () => void
   onRename: () => void
   onShare: () => void
@@ -47,6 +48,7 @@ function BoardTile({
   code,
   accessLabel,
   canManage,
+  isAdmin,
   onOpen,
   onRename,
   onShare,
@@ -139,6 +141,16 @@ function BoardTile({
                 className="inline-flex h-5 items-center rounded-[5px] border border-line bg-surface px-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted"
               >
                 Team
+              </span>
+            ) : null}
+            {isAdmin && board.hideAdminsFromMembers ? (
+              <span
+                data-board-hidden-admins-badge="true"
+                title="Admins hidden from non-admin members"
+                className="inline-flex h-5 items-center gap-1 rounded-[5px] border border-line bg-surface px-1.5 font-mono text-[10px] font-medium text-dim"
+              >
+                <EyeOff className="size-3" aria-hidden="true" />
+                <span className="sr-only">Admins hidden</span>
               </span>
             ) : null}
           </span>
@@ -284,6 +296,7 @@ export function Dashboard() {
                 code={boardCodes.get(item.id) ?? 'BRD-00'}
                 accessLabel={accessLabelFor(item, session?.id)}
                 canManage={item.access === 'owner'}
+                isAdmin={session?.role === 'admin'}
                 onOpen={() => navigate({ name: 'board', boardId: item.id })}
                 onRename={() => setRenameId(item.id)}
                 onShare={() => setShareId(item.id)}
@@ -311,9 +324,11 @@ export function Dashboard() {
         initialTitle={renameTarget?.title ?? ''}
         initialAccent={renameTarget?.accent}
         initialBoardMode={renameTarget?.mode ?? 'individual'}
+        initialHideAdminsFromMembers={Boolean(renameTarget?.hideAdminsFromMembers)}
+        adminAssignedTaskCount={renameTarget?.adminAssignedTaskCount ?? 0}
         onClose={() => setRenameId(null)}
-        onSubmit={async (title, accent, boardMode) => {
-          if (renameTarget) await renameBoard(renameTarget.id, title, accent, boardMode)
+        onSubmit={async (title, accent, boardMode, hideAdminsFromMembers) => {
+          if (renameTarget) await renameBoard(renameTarget.id, title, accent, boardMode, hideAdminsFromMembers)
         }}
       />
 
@@ -326,6 +341,9 @@ export function Dashboard() {
                 ownerId: shareTarget.ownerId,
                 shares: shareTarget.shares,
                 mode: shareTarget.mode,
+                hideAdminsFromMembers: shareTarget.hideAdminsFromMembers,
+                members: shareTarget.members,
+                adminAssignedTaskCount: shareTarget.adminAssignedTaskCount ?? 0,
               }
             : null
         }

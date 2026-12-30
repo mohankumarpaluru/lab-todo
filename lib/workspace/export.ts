@@ -18,11 +18,11 @@ export function boardToJson(board: BoardWithTasks, users: User[]): string {
     board: {
       id: board.id,
       title: board.title,
-      owner: nameOf(board.ownerId),
+      ...(board.ownerId ? { owner: nameOf(board.ownerId) } : null),
       mode: board.mode === 'team' ? 'team' : 'individual',
       createdAt: board.createdAt,
       updatedAt: board.updatedAt,
-      updatedBy: nameOf(board.updatedBy),
+      ...(board.updatedBy ? { updatedBy: nameOf(board.updatedBy) } : null),
       sharedWith: board.shares.map((share) => ({ user: nameOf(share.userId), role: share.role })),
     },
     columns: board.columns.map((column) => ({
@@ -41,9 +41,9 @@ export function boardToJson(board: BoardWithTasks, users: User[]): string {
           ? { assignee: task.assigneeId ? nameOf(task.assigneeId) : null }
           : null),
         createdAt: task.createdAt,
-        createdBy: nameOf(task.createdBy),
+        ...(task.createdBy ? { createdBy: nameOf(task.createdBy) } : null),
         updatedAt: task.updatedAt,
-        updatedBy: nameOf(task.updatedBy),
+        ...(task.updatedBy ? { updatedBy: nameOf(task.updatedBy) } : null),
       })),
     })),
   }
@@ -63,10 +63,12 @@ export function boardToMarkdown(board: BoardWithTasks, users: User[]): string {
   const lines: string[] = []
 
   lines.push(`# ${board.title}`, '')
-  lines.push(
-    `Owner: ${shortName(board.ownerId)} · Last updated ${formatDateTime(board.updatedAt)} · ${board.tasks.length} tasks`,
-    '',
-  )
+  const headerMeta = [
+    ...(board.ownerId ? [`Owner: ${shortName(board.ownerId)}`] : []),
+    `Last updated ${formatDateTime(board.updatedAt)}`,
+    `${board.tasks.length} tasks`,
+  ]
+  lines.push(headerMeta.join(' · '), '')
 
   if (board.shares.length > 0) {
     lines.push(`Shared with: ${board.shares.map((share) => `${shortName(share.userId)} (${share.role})`).join(', ')}`, '')
@@ -99,7 +101,13 @@ export function boardToMarkdown(board: BoardWithTasks, users: User[]): string {
     }
   }
 
-  lines.push('---', `Exported from lab / todo on ${formatDateTime(new Date().toISOString())} by ${nameOf(board.updatedBy)}`, '')
+  lines.push(
+    '---',
+    board.updatedBy
+      ? `Exported from lab / todo on ${formatDateTime(new Date().toISOString())} by ${nameOf(board.updatedBy)}`
+      : `Exported from lab / todo on ${formatDateTime(new Date().toISOString())}`,
+    '',
+  )
   return lines.join('\n')
 }
 

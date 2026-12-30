@@ -26,7 +26,8 @@ export async function GET(request: Request, context: RouteContext) {
     const auth = await requireAuth(request)
     const boardId = idSchema.parse((await context.params).id)
     const payload = await getBoardForUser(auth.user, boardId)
-    const scopedEtag = `${payload.sha}:${auth.user.id}:${payload.access}:${payload.membersHash}`
+    const visibility = auth.user.role === 'admin' ? 'admin' : 'member'
+    const scopedEtag = `${payload.sha}:${auth.user.id}:${payload.access}:${visibility}:${payload.membersHash}`
 
     const ifNoneMatch = request.headers.get('if-none-match')
     if (ifNoneMatch && normalizeEtag(ifNoneMatch) === scopedEtag) {

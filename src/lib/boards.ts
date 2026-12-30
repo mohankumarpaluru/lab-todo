@@ -60,6 +60,7 @@ import { toPublicUsers } from './users'
 
 export const BOARD_FORBIDDEN_MESSAGE = 'You don’t have access to this board.'
 export const BOARD_CONFLICT_MESSAGE = 'Updated elsewhere—loaded latest board'
+export const HIDDEN_ADMIN_ASSIGNEE_MESSAGE = 'Hidden admins cannot be assigned tasks on this board.'
 const OWNER_ONLY_MESSAGE = 'Only the board owner can manage this board.'
 const VIEW_ONLY_MESSAGE = 'You have view-only access to this board.'
 
@@ -98,19 +99,26 @@ function toBoardFile(board: BoardWithTasks): BoardFile {
     updatedBy: board.updatedBy,
     accent: board.accent ?? 'terracotta',
     mode: resolveBoardMode(board),
+    ...(board.hideAdminsFromMembers ? { hideAdminsFromMembers: true } : null),
     shares: board.shares.map((share) => ({ ...share })),
     columns: board.columns,
     tasks: board.tasks,
   }
 }
 
-function toIndexEntry(board: Pick<BoardFile, 'id' | 'title' | 'ownerId' | 'accent' | 'mode' | 'createdAt' | 'updatedAt' | 'updatedBy' | 'shares'>): BoardIndexEntry {
+function toIndexEntry(
+  board: Pick<
+    BoardFile,
+    'id' | 'title' | 'ownerId' | 'accent' | 'mode' | 'hideAdminsFromMembers' | 'createdAt' | 'updatedAt' | 'updatedBy' | 'shares'
+  >,
+): BoardIndexEntry {
   return {
     id: board.id,
     title: board.title,
     ownerId: board.ownerId,
     accent: board.accent ?? 'terracotta',
     mode: resolveBoardMode(board),
+    ...(board.hideAdminsFromMembers ? { hideAdminsFromMembers: true } : null),
     createdAt: board.createdAt,
     updatedAt: board.updatedAt,
     updatedBy: board.updatedBy,
@@ -124,27 +132,91 @@ function sizeWarningFor(sizeBytes: number): BoardSizeWarning | null {
     : null
 }
 
-function buildBoardMembers(
-  board: Pick<BoardFile, 'ownerId' | 'shares' | 'tasks'>,
+function adminIdSet(users: StoredUser[]): Set<string> {
+  const ids = new Set<string>()
+  for (const user of users) {
+    if (user.role === 'admin') ids.add(user.id)
+  }
+  return ids
+}
+
+function activeNonAdminEditorIdsFor(
+  board: Pick<BoardFile, 'shares'>,
   users: StoredUser[],
-): { members: BoardMember[]; knownAssignees: BoardMember[]; membersHash: string } {
+  adminIds: ReadonlySet<string>,
+): string[] {
   const byId = new Map(users.map((candidate) => [candidate.id, candidate]))
+  return board.shares
+    .filter((share) => {
+      if (share.role !== 'editor') return false
+      const member = byId.get(share.userId)
+      return Boolean(member && member.status === 'active' && !adminIds.has(member.id))
+    })
+    .map((share) => share.userId)
+}
+
+function projectTaskForViewer<T extends Task>(
+  task: T,
+  hideFromViewer: boolean,
+  adminIds: ReadonlySet<string>,
+): T {
+  if (!hideFromViewer) return task
+  const maskedAssignee =
+    task.assigneeId !== undefined && task.assigneeId !== null && adminIds.has(task.assigneeId)
+      ? null
+      : task.assigneeId
+  return {
+    ...task,
+    ...(task.assigneeId !== undefined ? { assigneeId: maskedAssignee } : null),
+    createdBy: adminIds.has(task.createdBy) ? '' : task.createdBy,
+    updatedBy: adminIds.has(task.updatedBy) ? '' : task.updatedBy,
+  }
+}
+
+function projectBoardForViewer(
+  record: LoadedBoardFile,
+  access: BoardAccess,
+  viewer: StoredUser,
+  users: StoredUser[],
+): BoardPayload {
+  const raw = record.board
+  const byId = new Map(users.map((candidate) => [candidate.id, candidate]))
+  const adminIds = adminIdSet(users)
+  const hideAdmins = Boolean(raw.hideAdminsFromMembers)
+  const viewerIsAdmin = viewer.role === 'admin'
+  const hideFromViewer = hideAdmins && !viewerIsAdmin
+  const mode = resolveBoardMode(raw)
+  const activeNonAdminEditorIds = activeNonAdminEditorIdsFor(raw, users, adminIds)
+  const canAssignTasks =
+    mode === 'team' && (hideAdmins ? activeNonAdminEditorIds.length >= 1 : raw.shares.length > 0)
+  const defaultAssigneeId =
+    mode === 'team' && hideAdmins && activeNonAdminEditorIds.length === 1
+      ? activeNonAdminEditorIds[0]
+      : null
+
   const members: BoardMember[] = []
   const memberIds = new Set<string>()
 
-  const owner = byId.get(board.ownerId)
-  members.push({
-    id: board.ownerId,
-    username: owner?.username ?? 'owner',
-    displayName: owner?.displayName ?? 'Board owner',
-    role: 'owner',
-    status: owner?.status ?? 'active',
-    assignable: (owner?.status ?? 'active') === 'active',
-    ...(owner?.status === 'disabled' ? { label: 'Disabled' as const } : null),
-  })
-  memberIds.add(board.ownerId)
+  const ownerIsHidden = hideAdmins && adminIds.has(raw.ownerId)
+  if (!(hideFromViewer && adminIds.has(raw.ownerId))) {
+    const owner = byId.get(raw.ownerId)
+    const ownerStatus = owner?.status ?? 'active'
+    members.push({
+      id: raw.ownerId,
+      username: owner?.username ?? 'owner',
+      displayName: owner?.displayName ?? 'Board owner',
+      role: 'owner',
+      status: ownerStatus,
+      assignable: ownerStatus === 'active' && !ownerIsHidden,
+      ...(ownerStatus === 'disabled' ? { label: 'Disabled' as const } : null),
+      ...(ownerIsHidden && viewerIsAdmin ? { hidden: true } : null),
+    })
+    memberIds.add(raw.ownerId)
+  }
 
-  for (const share of board.shares) {
+  for (const share of raw.shares) {
+    const isHiddenAdmin = hideAdmins && adminIds.has(share.userId)
+    if (hideFromViewer && adminIds.has(share.userId)) continue
     const member = byId.get(share.userId)
     const status = member?.status ?? 'active'
     const label = status === 'disabled' ? 'Disabled' : share.role === 'viewer' ? 'Viewer' : undefined
@@ -154,17 +226,19 @@ function buildBoardMembers(
       displayName: member?.displayName ?? 'Unknown user',
       role: share.role,
       status,
-      assignable: share.role === 'editor' && status === 'active',
+      assignable: share.role === 'editor' && status === 'active' && !isHiddenAdmin,
       ...(label ? { label } : null),
+      ...(isHiddenAdmin && viewerIsAdmin ? { hidden: true } : null),
     })
     memberIds.add(share.userId)
   }
 
   const knownAssignees: BoardMember[] = []
   const seenHistorical = new Set<string>()
-  for (const task of board.tasks) {
+  for (const task of raw.tasks) {
     const id = task.assigneeId
     if (!id || memberIds.has(id) || seenHistorical.has(id)) continue
+    if (hideFromViewer && adminIds.has(id)) continue
     seenHistorical.add(id)
     const user = byId.get(id)
     const status = user?.status ?? 'active'
@@ -176,29 +250,84 @@ function buildBoardMembers(
       status,
       assignable: false,
       label: status === 'disabled' ? 'Disabled' : 'Former member',
+      ...(hideAdmins && adminIds.has(id) && viewerIsAdmin ? { hidden: true } : null),
     })
   }
 
+  // Non-hidden task/board authors not in members or knownAssignees so non-admins never need /api/users.
+  const knownAuthors: BoardMember[] = []
+  const seenAuthors = new Set<string>()
+  const authorCandidates: string[] = [raw.updatedBy]
+  for (const task of raw.tasks) {
+    authorCandidates.push(task.createdBy, task.updatedBy)
+  }
+  for (const id of authorCandidates) {
+    if (!id || memberIds.has(id) || seenHistorical.has(id) || seenAuthors.has(id)) continue
+    if (hideFromViewer && adminIds.has(id)) continue
+    seenAuthors.add(id)
+    const user = byId.get(id)
+    const status = user?.status ?? 'active'
+    knownAuthors.push({
+      id,
+      username: user?.username ?? 'former',
+      displayName: user?.displayName ?? 'Former member',
+      role: 'former',
+      status,
+      assignable: false,
+      label: status === 'disabled' ? 'Disabled' : 'Former member',
+      ...(hideAdmins && adminIds.has(id) && viewerIsAdmin ? { hidden: true } : null),
+    })
+  }
+
+  const projectedOwnerId = hideFromViewer && adminIds.has(raw.ownerId) ? '' : raw.ownerId
+  const projectedUpdatedBy = hideFromViewer && adminIds.has(raw.updatedBy) ? '' : raw.updatedBy
+  const projectedShares = hideFromViewer
+    ? raw.shares.filter((share) => !adminIds.has(share.userId)).map((share) => ({ ...share }))
+    : raw.shares.map((share) => ({ ...share }))
+  const projectedTasks = hideFromViewer
+    ? raw.tasks.map((task) => projectTaskForViewer(task, true, adminIds))
+    : raw.tasks
+
   const membersHash = createHash('sha256')
-    .update(JSON.stringify({ members, knownAssignees }))
+    .update(
+      JSON.stringify({
+        hideAdmins: viewerIsAdmin ? hideAdmins : false,
+        canAssignTasks,
+        defaultAssigneeId,
+        ownerId: projectedOwnerId,
+        shares: projectedShares,
+        members,
+        knownAssignees,
+        knownAuthors,
+      }),
+    )
     .digest('hex')
     .slice(0, 12)
 
-  return { members, knownAssignees, membersHash }
-}
-
-function payloadFor(record: LoadedBoardFile, access: BoardAccess, users: StoredUser[] = []): BoardPayload {
   const sizeWarning = sizeWarningFor(record.sizeBytes)
-  const { members, knownAssignees, membersHash } = buildBoardMembers(record.board, users)
+  const stripped = stripBoard(raw)
+  const { hideAdminsFromMembers: _rawHideAdmins, ...withoutHideFlag } = stripped
   const board: BoardWithTasks = {
-    ...stripBoard(record.board),
-    mode: resolveBoardMode(record.board),
+    ...withoutHideFlag,
+    ownerId: projectedOwnerId,
+    updatedBy: projectedUpdatedBy,
+    shares: projectedShares,
+    tasks: projectedTasks,
+    mode,
+    ...(viewerIsAdmin && hideAdmins ? { hideAdminsFromMembers: true } : null),
+    canAssignTasks,
+    defaultAssigneeId,
     access,
     sizeWarning,
     members,
     knownAssignees,
+    knownAuthors,
   }
   return { board, sha: record.sha, access, sizeWarning, membersHash }
+}
+
+function payloadFor(record: LoadedBoardFile, access: BoardAccess, viewer: StoredUser, users: StoredUser[] = []): BoardPayload {
+  return projectBoardForViewer(record, access, viewer, users)
 }
 
 interface AccessibleBoard {
@@ -215,8 +344,8 @@ async function loadAccessibleBoard(user: StoredUser, boardId: string): Promise<A
   return { record, access }
 }
 
-function conflictError(record: LoadedBoardFile, access: BoardAccess, users: StoredUser[] = []): HttpError {
-  const payload = payloadFor(record, access, users)
+function conflictError(record: LoadedBoardFile, access: BoardAccess, viewer: StoredUser, users: StoredUser[] = []): HttpError {
+  const payload = payloadFor(record, access, viewer, users)
   return new HttpError(409, BOARD_CONFLICT_MESSAGE, {
     code: 'conflict',
     details: { board: payload.board, sha: payload.sha },
@@ -226,10 +355,10 @@ function conflictError(record: LoadedBoardFile, access: BoardAccess, users: Stor
 /** Builds a 409 that carries the latest accessible board state and its sha. */
 async function latestConflict(user: StoredUser, boardId: string, known?: AccessibleBoard): Promise<HttpError> {
   const { users } = await loadUsersFile()
-  if (known) return conflictError(known.record, known.access, users)
+  if (known) return conflictError(known.record, known.access, user, users)
   const record = await readBoardFile(boardId)
   const access = record ? boardAccessFor(user, record.board) : null
-  if (record && access) return conflictError(record, access, users)
+  if (record && access) return conflictError(record, access, user, users)
   return new HttpError(409, BOARD_CONFLICT_MESSAGE, { code: 'conflict' })
 }
 
@@ -240,7 +369,8 @@ function recordFromWritten(board: BoardFile, written: StoredFile): LoadedBoardFi
 // -------------------------------------------------------------------- queries
 
 export async function listBoardsForUser(user: StoredUser): Promise<BoardListPayload> {
-  const index = await loadBoardIndexFile()
+  const [index, { users }] = await Promise.all([loadBoardIndexFile(), loadUsersFile()])
+  const adminIds = user.role === 'admin' ? adminIdSet(users) : undefined
   const shas: Record<string, string> = {}
   const boards: BoardSummary[] = []
 
@@ -251,8 +381,8 @@ export async function listBoardsForUser(user: StoredUser): Promise<BoardListPayl
     if (!record) continue
     const access = boardAccessFor(user, record.board)
     if (!access) continue
-    const board = stripBoard(record.board)
-    boards.push(summarizeBoard({ ...board, access }))
+    const projected = projectBoardForViewer(record, access, user, users)
+    boards.push(summarizeBoard(projected.board, adminIds ? { adminIds } : undefined))
     shas[entry.id] = record.sha
   }
 
@@ -263,7 +393,7 @@ export async function listBoardsForUser(user: StoredUser): Promise<BoardListPayl
 export async function getBoardForUser(user: StoredUser, boardId: string): Promise<BoardPayload> {
   const { record, access } = await loadAccessibleBoard(user, boardId)
   const { users } = await loadUsersFile()
-  return payloadFor(record, access, users)
+  return payloadFor(record, access, user, users)
 }
 
 // -------------------------------------------------------------------- writes
@@ -326,7 +456,7 @@ export async function createBoardForUser(user: StoredUser, input: CreateBoardPar
     throw error
   }
 
-  return payloadFor(recordFromWritten(createdFile, written), 'owner', [user])
+  return payloadFor(recordFromWritten(createdFile, written), 'owner', user, [user])
 }
 
 export interface UpdateBoardParams {
@@ -334,6 +464,7 @@ export interface UpdateBoardParams {
   title?: string
   accent?: BoardAccent
   mode?: BoardMode
+  hideAdminsFromMembers?: boolean
   shares?: Array<{ userId: string; role: 'editor' | 'viewer' }>
 }
 
@@ -347,8 +478,10 @@ export async function updateBoardForUser(
   if (record.sha !== input.expectedSha) throw await latestConflict(user, boardId, { record, access })
 
   const { users } = await loadUsersFile()
+  const adminIds = adminIdSet(users)
   const prevMode = resolveBoardMode(record.board)
   const nextMode = input.mode ?? prevMode
+  const nextHideAdmins = input.hideAdminsFromMembers ?? Boolean(record.board.hideAdminsFromMembers)
 
   const next: BoardFile = {
     ...record.board,
@@ -357,6 +490,8 @@ export async function updateBoardForUser(
     columns: [...record.board.columns],
     tasks: [...record.board.tasks],
   }
+  if (nextHideAdmins) next.hideAdminsFromMembers = true
+  else delete next.hideAdminsFromMembers
 
   if (input.title !== undefined) {
     const title = input.title.trim().replace(/\s+/g, ' ')
@@ -388,9 +523,14 @@ export async function updateBoardForUser(
   }
 
   const now = nowIso()
-  // Deterministic ordering: cleanup removed/downgraded open tasks FIRST (regardless of mode),
-  // then backfill missing assignees with ownerId on individual -> team transition.
-  next.tasks = applyBoardSettingsTransition(record.board, nextMode, next.shares, user.id, now)
+  // Deterministic ordering:
+  // 1) Cleanup removed/downgraded open tasks (regardless of mode)
+  // 2) Clear ALL admin assignments (open + completed) when hideAdminsFromMembers is true
+  // 3) Backfill missing assignees with ownerId on individual -> team ONLY when admins are visible
+  next.tasks = applyBoardSettingsTransition(record.board, nextMode, next.shares, user.id, now, {
+    nextHideAdmins,
+    adminIds,
+  })
   next.updatedAt = now
   next.updatedBy = user.id
 
@@ -412,7 +552,7 @@ export async function updateBoardForUser(
     }
   })
 
-  return payloadFor(recordFromWritten(next, written), access, users)
+  return payloadFor(recordFromWritten(next, written), access, user, users)
 }
 
 export async function deleteBoardForUser(user: StoredUser, boardId: string, expectedSha: string): Promise<void> {
@@ -460,24 +600,39 @@ export async function applyBoardMutation(
 
   const current = stripBoard(record.board)
   const mode = resolveBoardMode(current)
+  const hideAdmins = Boolean(current.hideAdminsFromMembers)
   let usersForPayload: StoredUser[] | undefined
 
-  // Explicit mode/assignee validation rules (no unnecessary users.json read on unrelated ops).
+  // Explicit mode/assignee validation rules.
   if (input.op.type === 'task.update' && input.op.patch.assigneeId !== undefined && mode === 'individual') {
     throw new HttpError(422, 'Task assignment is only available on Team boards.')
   }
 
   const requestedAssigneeId =
-    input.op.type === 'task.create' && mode === 'team' && current.shares.length > 0
-      ? input.op.assigneeId ?? null
+    input.op.type === 'task.create' &&
+    input.op.assigneeId !== undefined &&
+    ((hideAdmins && Boolean(input.op.assigneeId)) || (mode === 'team' && current.shares.length > 0))
+      ? input.op.assigneeId
       : input.op.type === 'task.update' && input.op.patch.assigneeId !== undefined
         ? input.op.patch.assigneeId
         : undefined
 
-  if (requestedAssigneeId) {
+  let adminIds: Set<string> | undefined
+  let activeNonAdminEditorIds: string[] | undefined
+
+  if (requestedAssigneeId || hideAdmins) {
     const { users } = await loadUsersFile()
     usersForPayload = users
+    adminIds = adminIdSet(users)
+    activeNonAdminEditorIds = activeNonAdminEditorIdsFor(current, users, adminIds)
+  }
+
+  if (requestedAssigneeId) {
+    const users = usersForPayload!
     const targetUser = users.find((candidate) => candidate.id === requestedAssigneeId)
+    if (hideAdmins && (adminIds?.has(requestedAssigneeId) || targetUser?.role === 'admin')) {
+      throw new HttpError(422, HIDDEN_ADMIN_ASSIGNEE_MESSAGE)
+    }
     if (!targetUser || targetUser.status !== 'active') {
       throw new HttpError(422, 'Only active board members can be assigned tasks.')
     }
@@ -489,16 +644,19 @@ export async function applyBoardMutation(
   }
 
   const now = nowIso()
-  const { board: next, task } = applyOp(current, input.op, user.id, now)
+  const { board: next, task } = applyOp(current, input.op, user.id, now, activeNonAdminEditorIds)
 
   if (!usersForPayload) {
     usersForPayload = (await loadUsersFile()).users
+    adminIds = adminIdSet(usersForPayload)
   }
+  const hideFromViewer = hideAdmins && user.role !== 'admin'
+  const projectedTask = task ? projectTaskForViewer(task, hideFromViewer, adminIds ?? new Set()) : undefined
 
   // No-op edits (e.g. saving an unchanged field) do not consume a write.
   if (next === current) {
-    const payload = payloadFor(record, access, usersForPayload)
-    return task ? { ...payload, task } : payload
+    const payload = payloadFor(record, access, user, usersForPayload)
+    return projectedTask ? { ...payload, task: projectedTask } : payload
   }
 
   const stamped: BoardWithTasks = { ...next, updatedAt: now, updatedBy: user.id }
@@ -512,8 +670,8 @@ export async function applyBoardMutation(
     throw error
   }
 
-  const payload = payloadFor(recordFromWritten(nextFile, written), access, usersForPayload)
-  return task ? { ...payload, task } : payload
+  const payload = payloadFor(recordFromWritten(nextFile, written), access, user, usersForPayload)
+  return projectedTask ? { ...payload, task: projectedTask } : payload
 }
 
 function applyOp(
@@ -521,6 +679,7 @@ function applyOp(
   op: MutationOp,
   actorId: string,
   now: string,
+  activeNonAdminEditorIds?: string[],
 ): { board: BoardWithTasks; task?: Task } {
   switch (op.type) {
     case 'column.add':
@@ -542,10 +701,18 @@ function applyOp(
           priority: op.priority,
           tags: op.tags,
           dueDate: op.dueDate,
-          assigneeId: resolveBoardMode(current) === 'team' ? op.assigneeId : current.ownerId,
+          assigneeId:
+            current.hideAdminsFromMembers
+              ? resolveBoardMode(current) === 'team'
+                ? op.assigneeId
+                : null
+              : resolveBoardMode(current) === 'team'
+                ? op.assigneeId
+                : current.ownerId,
         },
         actorId,
         now,
+        { activeNonAdminEditorIds },
       )
       return { board: created.board, task: created.task }
     }
@@ -654,7 +821,8 @@ function isTaskVisibleInPersonalViews(board: BoardWithTasks, userId: string, tas
 export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}): Promise<TodayPayload> {
   const day = query.day ?? new Date().toISOString().slice(0, 10)
   const range = todayRange(day, query.tzOffset ?? 0)
-  const index = await loadBoardIndexFile()
+  const [index, { users }] = await Promise.all([loadBoardIndexFile(), loadUsersFile()])
+  const adminIds = adminIdSet(users)
 
   const boards: TodayBoard[] = []
   const tasks: TodayTask[] = []
@@ -673,21 +841,28 @@ export async function getTodayForUser(user: StoredUser, query: TodayQuery = {}):
     if (!role) continue
 
     const board = stripBoard(record.board)
-    boards.push({
-      id: board.id,
-      name: board.title,
-      accent: board.accent ?? 'terracotta',
-      mode: resolveBoardMode(board),
-      role,
-      sha: record.sha,
-      editable: role !== 'viewer',
-    })
+    const hideAdmins = Boolean(board.hideAdminsFromMembers)
+    const hideBoardFromAdminToday = hideAdmins && user.role === 'admin'
+    const hideFromViewer = hideAdmins && user.role !== 'admin'
+
+    if (!hideBoardFromAdminToday) {
+      boards.push({
+        id: board.id,
+        name: board.title,
+        accent: board.accent ?? 'terracotta',
+        mode: resolveBoardMode(board),
+        role,
+        sha: record.sha,
+        editable: role !== 'viewer',
+      })
+    }
 
     for (const task of board.tasks) {
-      const view = toTodayTask(board, role, task)
+      const view = projectTaskForViewer(toTodayTask(board, role, task), hideFromViewer, adminIds)
       if (!task.completed) {
         searchable.push(view)
       }
+      if (hideBoardFromAdminToday) continue
       if (!isTaskVisibleInPersonalViews(board, user.id, task)) continue
 
       if (!task.completed) {
@@ -754,10 +929,17 @@ export async function exportBoardForUser(
   boardId: string,
   format: 'json' | 'markdown',
 ): Promise<BoardExportResult> {
-  const { record } = await loadAccessibleBoard(user, boardId)
-  const board = stripBoard(record.board)
+  const { record, access } = await loadAccessibleBoard(user, boardId)
   const { users } = await loadUsersFile()
-  const publicUsers = toPublicUsers(users)
-  const content = format === 'json' ? boardToJson(board, publicUsers) : boardToMarkdown(board, publicUsers)
-  return { filename: boardExportFilename(board, format), content, format }
+  const projected = projectBoardForViewer(record, access, user, users)
+  const visibleUsers =
+    user.role !== 'admin' && record.board.hideAdminsFromMembers
+      ? users.filter((candidate) => candidate.role !== 'admin')
+      : users
+  const publicUsers = toPublicUsers(visibleUsers)
+  const content =
+    format === 'json'
+      ? boardToJson(projected.board, publicUsers)
+      : boardToMarkdown(projected.board, publicUsers)
+  return { filename: boardExportFilename(projected.board, format), content, format }
 }

@@ -26,6 +26,8 @@ export function BoardView() {
     board,
     boardLoading,
     status,
+    session,
+    users,
     permissions,
     viewMode,
     setViewMode,
@@ -89,8 +91,19 @@ export function BoardView() {
   const canManageColumns = permissions.canManageColumns
   const canManage = permissions.canManageBoard
   const team = isTeamMode(board)
-  const isShared = board.shares.length > 0
   const roster = resolveRosterMembers(board, [])
+  // Single non-admin on a hidden-admin Individual board sees roster.length === 1 (themselves).
+  const isShared = roster.length > 1
+  const showAdminsHidden = session?.role === 'admin' && Boolean(board.hideAdminsFromMembers)
+  const liveAdminAssignedCount = (() => {
+    if (!canManage) return 0
+    const adminIds = new Set(users.filter((user) => user.role === 'admin').map((user) => user.id))
+    let count = 0
+    for (const task of board.tasks) {
+      if (task.assigneeId && adminIds.has(task.assigneeId)) count += 1
+    }
+    return count
+  })()
   const hasAnyTasks = board.tasks.length > 0
   const filtersActive = isFilterActive(filters)
   const visibleTasks = filterTasks(board.tasks, filters)
@@ -119,6 +132,7 @@ export function BoardView() {
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">
               {canEdit ? (canManage ? 'Board · Owner' : 'Board · Editor') : 'Board · Read-Only'}
               {team ? ' · Team' : ''}
+              {showAdminsHidden ? ' · Admins hidden' : ''}
             </span>
             <h1 className="text-balance text-display font-semibold leading-[1.2] tracking-[-0.02em] text-ink">
               {board.title}
@@ -299,8 +313,10 @@ export function BoardView() {
                 ownerId: board.ownerId,
                 shares: board.shares,
                 mode: board.mode,
+                hideAdminsFromMembers: board.hideAdminsFromMembers,
                 members: board.members,
                 tasks: board.tasks,
+                adminAssignedTaskCount: liveAdminAssignedCount,
               }
             : null
         }
@@ -314,9 +330,11 @@ export function BoardView() {
         initialTitle={board.title}
         initialAccent={board.accent}
         initialBoardMode={board.mode ?? 'individual'}
+        initialHideAdminsFromMembers={Boolean(board.hideAdminsFromMembers)}
+        adminAssignedTaskCount={liveAdminAssignedCount}
         onClose={() => setRenameOpen(false)}
-        onSubmit={async (title, accent, boardMode) => {
-          await renameBoard(board.id, title, accent, boardMode)
+        onSubmit={async (title, accent, boardMode, hideAdminsFromMembers) => {
+          await renameBoard(board.id, title, accent, boardMode, hideAdminsFromMembers)
         }}
       />
 

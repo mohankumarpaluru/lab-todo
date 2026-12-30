@@ -17,6 +17,8 @@ export interface BoardMember {
   status: UserStatus
   assignable: boolean
   label?: BoardMemberLabel
+  /** Set on admin projections when hideAdminsFromMembers hides this member from non-admins. */
+  hidden?: boolean
 }
 
 export interface User {
@@ -56,6 +58,12 @@ export interface Board {
   accent?: BoardAccent
   /** Omitted on legacy boards; defaults to 'individual'. */
   mode?: BoardMode
+  /** When true, hides board owner and admin members from non-admins and makes admins non-assignable. Omitted for non-admins. */
+  hideAdminsFromMembers?: boolean
+  /** Server-computed: true when task assignment picker should appear for the current viewer. */
+  canAssignTasks?: boolean
+  /** Server-computed default assignee for new tasks (sole non-admin editor when admins are hidden on Team boards). */
+  defaultAssigneeId?: string | null
   /** Effective access for the signed-in member. Set by the API, never stored. */
   access?: BoardAccess
 }
@@ -105,6 +113,8 @@ export interface BoardWithTasks extends Board {
   members?: BoardMember[]
   /** Minimal display info for former/disabled/viewer assignees referenced by completed tasks. */
   knownAssignees?: BoardMember[]
+  /** Minimal display info for non-hidden task/board authors not present in `members`. */
+  knownAuthors?: BoardMember[]
 }
 
 export interface BoardSummary extends Board {
@@ -114,6 +124,10 @@ export interface BoardSummary extends Board {
   totalCount: number
   focusSeconds: number
   pomodoroCount: number
+  /** Viewer-projected roster so CreateTaskDialog/QuickCapture work without /api/users. */
+  members?: BoardMember[]
+  /** Admin-only count of all tasks (open + completed) currently assigned to admins. */
+  adminAssignedTaskCount?: number
 }
 
 /** A board the member can open, as needed by the cross-board Today view. */
