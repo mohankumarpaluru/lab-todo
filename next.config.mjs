@@ -36,6 +36,13 @@ const nextConfig = {
     return [
       // Paths here are relative to basePath (/todo) unless marked otherwise.
       { source: '/:path*', headers: securityHeaders },
+      {
+        source: '/manifest.webmanifest',
+        headers: [
+          { key: 'Content-Type', value: 'application/manifest+json; charset=utf-8' },
+          { key: 'Cache-Control', value: 'public, max-age=0, must-revalidate' },
+        ],
+      },
       { source: '/', headers: noStoreHeaders },
       { source: '/today', headers: noStoreHeaders },
       { source: '/login', headers: noStoreHeaders },

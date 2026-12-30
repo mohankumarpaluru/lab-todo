@@ -24,7 +24,6 @@ export const metadata: Metadata = {
   title: { default: 'lab / todo', template: '%s · lab / todo' },
   description: 'A private daily task, Kanban, and focus workspace.',
   applicationName: 'lab / todo',
-  manifest: '/todo/manifest.webmanifest',
   robots: { index: false, follow: false },
   icons: {
     icon: [
@@ -56,6 +55,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       suppressHydrationWarning
     >
       <head>
+        <link rel="manifest" href="/todo/manifest.webmanifest" />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="font-sans antialiased">
